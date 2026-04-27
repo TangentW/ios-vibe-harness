@@ -1,0 +1,219 @@
+{
+  "_comment": "Popup catalog. 'signals' are case-insensitive regex patterns checked against any visible label/name/value on screen. 'buttons.allow|deny|default' are exact labels (case-insensitive) to match. 'auto' picks which kind of button to tap by default. Order matters: rules are evaluated top-to-bottom, first match wins.",
+  "rules": [
+    {
+      "id": "permission_location",
+      "signals": [
+        "would like to use your location",
+        "allow .* to use your location",
+        "location while using"
+      ],
+      "buttons": {
+        "allow": ["Allow While Using App", "Allow Once", "Allow"],
+        "deny": ["Don\u2019t Allow", "Don't Allow"],
+        "default": []
+      },
+      "auto": "allow"
+    },
+    {
+      "id": "permission_camera",
+      "signals": ["would like to access the camera", "access the camera"],
+      "buttons": {
+        "allow": ["OK", "Allow"],
+        "deny": ["Don\u2019t Allow", "Don't Allow"],
+        "default": []
+      },
+      "auto": "allow"
+    },
+    {
+      "id": "permission_microphone",
+      "signals": ["would like to access the microphone", "access the microphone"],
+      "buttons": {
+        "allow": ["OK", "Allow"],
+        "deny": ["Don\u2019t Allow", "Don't Allow"],
+        "default": []
+      },
+      "auto": "allow"
+    },
+    {
+      "id": "permission_photos",
+      "signals": ["would like to access your photos", "access your photos", "select photos"],
+      "buttons": {
+        "allow": ["Allow Access to All Photos", "Allow Full Access", "Allow"],
+        "deny": ["Don\u2019t Allow", "Don't Allow", "Limit Access"],
+        "default": []
+      },
+      "auto": "allow"
+    },
+    {
+      "id": "permission_contacts",
+      "signals": ["would like to access your contacts", "access your contacts"],
+      "buttons": {
+        "allow": ["OK", "Allow"],
+        "deny": ["Don\u2019t Allow", "Don't Allow"],
+        "default": []
+      },
+      "auto": "allow"
+    },
+    {
+      "id": "permission_notifications",
+      "signals": ["would like to send you notifications", "send you notifications"],
+      "buttons": {
+        "allow": ["Allow"],
+        "deny": ["Don\u2019t Allow", "Don't Allow"],
+        "default": []
+      },
+      "auto": "allow"
+    },
+    {
+      "id": "permission_motion",
+      "signals": ["would like to access motion", "motion & fitness"],
+      "buttons": {
+        "allow": ["OK", "Allow"],
+        "deny": ["Don\u2019t Allow", "Don't Allow"],
+        "default": []
+      },
+      "auto": "allow"
+    },
+    {
+      "id": "permission_bluetooth",
+      "signals": ["would like to use bluetooth"],
+      "buttons": {
+        "allow": ["OK", "Allow"],
+        "deny": ["Don\u2019t Allow", "Don't Allow"],
+        "default": []
+      },
+      "auto": "allow"
+    },
+    {
+      "id": "permission_localnetwork",
+      "signals": ["wants to find and connect to devices on your local network", "use the local network"],
+      "buttons": {
+        "allow": ["Allow"],
+        "deny": ["Don\u2019t Allow", "Don't Allow"],
+        "default": []
+      },
+      "auto": "allow"
+    },
+    {
+      "id": "permission_tracking",
+      "signals": ["allow .* to track your activity", "tracking transparency"],
+      "buttons": {
+        "allow": ["Allow"],
+        "deny": ["Ask App Not to Track"],
+        "default": []
+      },
+      "auto": "deny"
+    },
+    {
+      "id": "ios_software_update",
+      "signals": ["software update available", "ios .* is available", "automatic updates"],
+      "buttons": {
+        "allow": [],
+        "deny": ["Later", "Not Now", "Cancel"],
+        "default": ["Later", "Not Now", "Cancel"]
+      },
+      "auto": "deny"
+    },
+    {
+      "id": "trust_this_computer",
+      "signals": ["trust this computer"],
+      "buttons": {
+        "allow": ["Trust"],
+        "deny": ["Don\u2019t Trust", "Don't Trust"],
+        "default": []
+      },
+      "auto": "allow"
+    },
+    {
+      "id": "save_password",
+      "signals": ["would you like to save this password", "save password"],
+      "buttons": {
+        "allow": ["Save Password"],
+        "deny": ["Not Now", "Never for This Website"],
+        "default": ["Not Now"]
+      },
+      "auto": "deny"
+    },
+    {
+      "id": "rate_app",
+      "signals": ["enjoying .*\\?", "rate this app", "tap a star to rate"],
+      "buttons": {
+        "allow": [],
+        "deny": ["Not Now", "No Thanks", "Cancel"],
+        "default": ["Not Now"]
+      },
+      "auto": "deny"
+    },
+    {
+      "id": "subscribe_apple",
+      "signals": ["sign in with apple id", "use existing apple id", "create new apple id"],
+      "buttons": {
+        "allow": [],
+        "deny": ["Cancel"],
+        "default": ["Cancel"]
+      },
+      "auto": "deny"
+    },
+    {
+      "id": "passwords_keychain",
+      "signals": ["use saved password", "use this password"],
+      "buttons": {
+        "allow": [],
+        "deny": ["Not Now", "Cancel"],
+        "default": ["Not Now"]
+      },
+      "auto": "deny"
+    },
+    {
+      "id": "siri_setup",
+      "signals": ["enable siri", "set up \u201chey siri\u201d", "set up hey siri"],
+      "buttons": {
+        "allow": [],
+        "deny": ["Set Up Later in Settings", "Not Now", "Cancel"],
+        "default": ["Set Up Later in Settings"]
+      },
+      "auto": "deny"
+    },
+    {
+      "id": "icloud_signin",
+      "signals": ["sign in to your iphone", "sign in to icloud"],
+      "buttons": {
+        "allow": [],
+        "deny": ["Not Now", "Cancel"],
+        "default": ["Not Now"]
+      },
+      "auto": "deny"
+    },
+    {
+      "id": "in_app_purchase_confirm",
+      "signals": ["confirm purchase", "subscribe for", "buy with face id", "buy now"],
+      "buttons": {
+        "allow": [],
+        "deny": ["Cancel"],
+        "default": ["Cancel"]
+      },
+      "auto": "deny"
+    },
+    {
+      "id": "generic_open_in",
+      "signals": ["wants to open", "open .* in"],
+      "buttons": {
+        "allow": ["Open"],
+        "deny": ["Cancel"],
+        "default": []
+      },
+      "auto": "allow"
+    },
+    {
+      "id": "external_url_warn",
+      "signals": ["would like to open external url", "leave .* and open"],
+      "buttons": {
+        "allow": ["Open"],
+        "deny": ["Cancel"],
+        "default": []
+      },
+      "auto": "allow"
+    }
+  ]
+}

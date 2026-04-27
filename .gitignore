@@ -1,0 +1,40 @@
+# macOS
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+Icon?
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.\#*
+\#*\#
+
+# Python (the skill ships pure stdlib scripts, no virtualenv expected,
+# but pycache lands wherever python3 imports happen)
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Backup files left by sed -i, str_replace tools, etc.
+*.bak
+*.orig
+*.rej
+
+# Local skill-runtime data lives under $HOME/.ios-vibe-harness, never in the
+# repo — but if a user ever sets IOS_HARNESS_HOME to a path inside the repo
+# (we don't recommend it), keep build artifacts out of source control.
+.ios-vibe-harness/
+wda-build/
+sessions/
+
+# Logs accidentally written to the repo root
+*.log
+
+# Scratch / one-off test data
+/tmp/
+.scratch/

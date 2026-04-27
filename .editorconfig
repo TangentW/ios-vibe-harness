@@ -1,0 +1,21 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# IMPORTANT: do not rewrap or reformat markdown files in this skill.
+# The skill ships hand-written tables and YAML frontmatter that auto-formatters
+# will silently break (turning `name:` into `## name:`, dropping closing `---`,
+# wrapping cells across rows, etc.).
+[*.md]
+trim_trailing_whitespace = false
+max_line_length = off
+
+# Same for our JSON data files — popup_rules.json has a precise rule order
+# that humans maintain.
+[*.json]
+indent_style = space
+indent_size = 2

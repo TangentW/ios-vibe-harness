@@ -1,0 +1,10 @@
+# Prettier and other markdown auto-formatters tend to "fix" YAML frontmatter,
+# turn `name:` into `## name:`, drop the closing `---`, and reflow our
+# carefully escaped tables. Skip every doc file in this skill — they're
+# hand-written for AI consumption and should not be reformatted.
+SKILL.md
+README.md
+README.zh-CN.md
+references/**/*.md
+examples/**/*.md
+data/*.json

@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# ios-vibe-harness — main CLI dispatcher.
+# Routes <verb> to the matching lib module. All commands are JSON-on-stdout.
+
+set -u
+
+HARNESS_BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HARNESS_ROOT="$(cd "$HARNESS_BIN_DIR/.." && pwd)"
+HARNESS_LIB="$HARNESS_ROOT/lib"
+
+usage() {
+    cat <<USAGE
+ios-vibe-harness — drive iPhones and iOS Simulators for AI-driven testing.
+
+Usage: ios-harness <verb> [args...] [--udid <udid>]
+
+Discovery & lifecycle
+  doctor                    Run host environment health check
+  devices                   List booted simulators and connected iPhones
+  use <udid|auto>           Pick a target device for subsequent commands
+  current                   Print currently selected target
+  setup [--force]           Build / install / launch WebDriverAgent
+  end                       Release WDA + cleanup background processes
+
+Observation
+  screenshot [--name X] [--inline] [--no-resize]
+  scan [--region full|top-half|...] [--query "..."]
+  describe [--at X,Y] [--nested]
+  screen-size
+
+Interaction
+  tap <x> <y> [--duration s] [--auto-popup]
+  tap-on "<query>" [--region full] [--auto-popup]
+  swipe <x1> <y1> <x2> <y2> [--duration s]   |   swipe up|down|left|right
+  type "<text>"
+  clear-text
+  button HOME|LOCK|SIDE_BUTTON|VOLUME_UP|VOLUME_DOWN|SIRI|APPLE_PAY
+  wait-for "<query>" [--timeout 10s] [--region full]
+  wait-for-stable [--timeout 5s]
+  dismiss-popup [--auto|--allow|--deny]
+
+Apps
+  apps [--user|--system]
+  launch <bundleId>
+  terminate <bundleId>
+  install <path-to-.app-or-.ipa>
+  uninstall <bundleId>
+  openurl "<url>"
+  reset-privacy <bundleId> [--service all|location|camera|...]
+
+Diagnostics & artifacts
+  logs [--bundle X] [--since 30s] [--follow]
+  crashlog [--latest|--all] [--bundle X]
+  record start [--name X] | record stop
+  status-bar clean | status-bar reset
+  session start <name> [--description "..."]
+  session stop
+  session info [--field path]
+
+Global
+  -h, --help, help          Show this message
+
+For full docs see SKILL.md and references/ in the skill folder.
+USAGE
+}
+
+cmd="${1:-}"
+[[ -z "$cmd" ]] && { usage; exit 0; }
+shift || true
+
+case "$cmd" in
+    -h|--help|help)
+        usage; exit 0 ;;
+
+    # Lifecycle
+    doctor)         exec "$HARNESS_LIB/preflight.sh" "$@" ;;
+    devices)        exec "$HARNESS_LIB/device.sh" devices "$@" ;;
+    use)            exec "$HARNESS_LIB/device.sh" use "$@" ;;
+    current)        exec "$HARNESS_LIB/device.sh" current "$@" ;;
+    setup)          exec "$HARNESS_LIB/wda.sh" setup "$@" ;;
+    end)            exec "$HARNESS_LIB/wda.sh" end "$@" ;;
+
+    # Observation
+    screenshot)     exec "$HARNESS_LIB/screen.sh" screenshot "$@" ;;
+    scan)           exec "$HARNESS_LIB/ui.sh" scan "$@" ;;
+    describe)       exec "$HARNESS_LIB/ui.sh" describe "$@" ;;
+    screen-size)    exec "$HARNESS_LIB/ui.sh" screen-size "$@" ;;
+
+    # Interaction
+    tap)            exec "$HARNESS_LIB/action.sh" tap "$@" ;;
+    tap-on)         exec "$HARNESS_LIB/action.sh" tap-on "$@" ;;
+    swipe)          exec "$HARNESS_LIB/action.sh" swipe "$@" ;;
+    type)           exec "$HARNESS_LIB/action.sh" type "$@" ;;
+    clear-text)     exec "$HARNESS_LIB/action.sh" clear-text "$@" ;;
+    button)         exec "$HARNESS_LIB/action.sh" button "$@" ;;
+    wait-for)       exec "$HARNESS_LIB/ui.sh" wait-for "$@" ;;
+    wait-for-stable)exec "$HARNESS_LIB/ui.sh" wait-for-stable "$@" ;;
+    dismiss-popup)  exec "$HARNESS_LIB/popup.sh" dismiss "$@" ;;
+
+    # Apps
+    apps)           exec "$HARNESS_LIB/app.sh" apps "$@" ;;
+    launch)         exec "$HARNESS_LIB/app.sh" launch "$@" ;;
+    terminate)      exec "$HARNESS_LIB/app.sh" terminate "$@" ;;
+    install)        exec "$HARNESS_LIB/app.sh" install "$@" ;;
+    uninstall)      exec "$HARNESS_LIB/app.sh" uninstall "$@" ;;
+    openurl)        exec "$HARNESS_LIB/app.sh" openurl "$@" ;;
+    reset-privacy)  exec "$HARNESS_LIB/privacy.sh" reset "$@" ;;
+
+    # Diagnostics
+    logs)           exec "$HARNESS_LIB/log.sh" logs "$@" ;;
+    crashlog)       exec "$HARNESS_LIB/log.sh" crashlog "$@" ;;
+    record)         exec "$HARNESS_LIB/screen.sh" record "$@" ;;
+    status-bar)     exec "$HARNESS_LIB/screen.sh" status-bar "$@" ;;
+    session)        exec "$HARNESS_LIB/session.sh" "$@" ;;
+
+    *)
+        echo "Unknown verb: $cmd" >&2
+        echo "Run 'ios-harness --help' for usage." >&2
+        echo "{\"ok\":false,\"error_code\":\"unknown_verb\",\"message\":\"Unknown verb: $cmd\"}"
+        exit 2 ;;
+esac
