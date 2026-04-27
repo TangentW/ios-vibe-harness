@@ -185,7 +185,10 @@ Common `error_code` values you will see and how to react:
 - `wda_build_failed` — xcodebuild failed during WDA setup. Inspect `~/.ios-vibe-harness/logs/wda-build-<udid>.log`; common causes: keychain "Always Allow" not clicked, provisioning, or Developer Mode.
 - `wda_codesign_dialog` — macOS keychain dialog blocked codesign (xcodebuild exit 70). Re-run `setup --force`. While it runs, watch your Mac screen for the keychain popup asking codesign for access and click **Always Allow**.
 - `wda_session_stale` — WDA session expired. Auto-recovered; should never surface to you. If it does twice, run `setup --force`.
-- `wda_unreachable` — WDA not responding. Phone may be locked, asleep, or the tunnel reset. Unlock the phone; if still failing, `setup --force`.
+- `wda_unreachable` — WDA not responding. Three common causes:
+  - **The runner was killed between tool calls.** This is the most common case in agent environments (Codex, Cursor, Claude Code) — the sandbox cleans up background processes when a tool invocation ends. Just re-run `ios-harness setup`; it's a ~5 s no-op once the build is cached. The skill detects this on every WDA-dependent verb (probe takes ~50 ms) and surfaces this code instead of letting it leak as a misleading `screenshot_failed` / `app_not_installed`.
+  - **The iPhone is locked, asleep, or the USB tunnel reset.** Wake/unlock the phone; if still failing, replug USB, then `setup --force`.
+  - **CoreDevice tunnel IP changed after iPhone reboot.** Run `ios-harness devices --wait 15` to confirm the new tunnel, then `setup --force`.
 - `device_locked` — Action attempted while screen is locked. `button LOCK` to wake; ask user to unlock with Face ID / passcode if needed.
 - `popup_blocking` — A modal was detected during a scan. Run `dismiss-popup --auto` first.
 - `coordinate_oob` — Tap/swipe coords outside the device frame. Re-`screen-size`; verify your input is in points (not pixels).

@@ -282,7 +282,11 @@ cmd_clear_text() {
     # Long press → Select All → Delete
     # Try WDA's /clear endpoint first via the focused element source.
     local sid_file; sid_file=$(hh_session_id_file)
-    local base; base=$(hh_require_wda_base) || exit 1
+    local base
+    if ! base=$(hh_require_wda_base); then
+        printf '%s\n' "$base"
+        exit 1
+    fi
     local active
     active=$(hh_python "$HARNESS_PY/wda_request.py" "$base" GET "/session/{session}/element/active" \
         --session-file "$sid_file" --ensure-session --timeout 10 2>/dev/null || true)

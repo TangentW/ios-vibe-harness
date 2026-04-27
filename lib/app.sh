@@ -114,7 +114,12 @@ cmd_launch() {
     else
         # WDA activate (works for installed apps).
         local body; body=$(hh_python -c 'import json,sys;print(json.dumps({"bundleId":sys.argv[1]}))' "$bid")
-        local base; base=$(hh_require_wda_base) || exit 1
+        local base
+        if ! base=$(hh_require_wda_base); then
+            printf '%s
+' "$base"
+            exit 1
+        fi
         local sid_file; sid_file=$(hh_session_id_file)
         if ! hh_python "$HARNESS_PY/wda_request.py" "$base" POST "/session/{session}/wda/apps/launch" \
             --body-json "$body" --session-file "$sid_file" --ensure-session --timeout 30 >/dev/null 2>&1; then
@@ -141,7 +146,12 @@ cmd_terminate() {
         xcrun simctl terminate "$HARNESS_UDID" "$bid" >/dev/null 2>&1 || true
     else
         local body; body=$(hh_python -c 'import json,sys;print(json.dumps({"bundleId":sys.argv[1]}))' "$bid")
-        local base; base=$(hh_require_wda_base) || exit 1
+        local base
+        if ! base=$(hh_require_wda_base); then
+            printf '%s
+' "$base"
+            exit 1
+        fi
         local sid_file; sid_file=$(hh_session_id_file)
         hh_python "$HARNESS_PY/wda_request.py" "$base" POST "/session/{session}/wda/apps/terminate" \
             --body-json "$body" --session-file "$sid_file" --ensure-session --timeout 15 >/dev/null 2>&1 || true
@@ -213,7 +223,12 @@ cmd_openurl() {
     else
         # WDA url endpoint.
         local body; body=$(hh_python -c 'import json,sys;print(json.dumps({"url":sys.argv[1]}))' "$url")
-        local base; base=$(hh_require_wda_base) || exit 1
+        local base
+        if ! base=$(hh_require_wda_base); then
+            printf '%s
+' "$base"
+            exit 1
+        fi
         local sid_file; sid_file=$(hh_session_id_file)
         hh_python "$HARNESS_PY/wda_request.py" "$base" POST "/session/{session}/url" \
             --body-json "$body" --session-file "$sid_file" --ensure-session --timeout 15 >/dev/null \

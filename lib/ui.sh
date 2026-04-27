@@ -11,7 +11,11 @@ ui_get_screen_size() { hh_get_screen_size; }
 
 ui_get_source_xml() {
     # Prints the raw source string that WDA returns (XML payload).
-    local base; base=$(hh_require_wda_base) || exit 1
+    local base
+    if ! base=$(hh_require_wda_base); then
+        printf '%s\n' "$base"
+        exit 1
+    fi
     local sid_file; sid_file=$(hh_session_id_file)
     hh_python "$HARNESS_PY/wda_request.py" "$base" GET "/session/{session}/source" \
         --session-file "$sid_file" --ensure-session --timeout 20

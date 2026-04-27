@@ -9,7 +9,11 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 screenshot_via_wda() {
     # Echoes binary PNG bytes on stdout via base64 → output file.
     local out="$1"
-    local base; base=$(hh_require_wda_base) || return 1
+    local base
+    if ! base=$(hh_require_wda_base); then
+        printf '%s\n' "$base"
+        exit 1
+    fi
     local sid_file; sid_file=$(hh_session_id_file)
     hh_python "$HARNESS_PY/wda_request.py" "$base" GET "/session/{session}/screenshot" \
         --session-file "$sid_file" --ensure-session --timeout 20 \

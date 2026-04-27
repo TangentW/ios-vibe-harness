@@ -127,6 +127,38 @@ wda_pid_file() {
     echo "$HARNESS_RUNTIME_DIR/wda-${1}.pid"
 }
 
+# Liveness check used by other lib modules (action / app / screen / ui).
+# Returns 0 if WDA HTTP /status is healthy on the current target, 1 otherwise.
+# Intentionally fast: a single 2 s curl. Callers can act on a non-zero exit
+# by emitting a clean wda_unreachable error instead of letting downstream
+# requests time out and produce misleading errors like screenshot_failed.
+hh_wda_probe_or_die() {
+    local base
+    if ! base=$(hh_wda_base_url); then
+        if [[ "$HARNESS_KIND" == "physical" ]]; then
+            hh_die "wda_unreachable" "Could not resolve CoreDevice tunnel IP for $HARNESS_UDID." \
+                   "Re-plug USB, unlock the iPhone, and run 'ios-harness setup' again."
+        else
+            hh_die "wda_unreachable" "Cannot determine WDA base URL." "Run 'ios-harness setup'."
+        fi
+    fi
+    if ! curl -sS --max-time 2 "${base}/status" 2>/dev/null \
+            | hh_python -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+    sys.exit(0 if d.get("value",{}).get("ready") else 1)
+except Exception:
+    sys.exit(1)' 2>/dev/null; then
+        # Stale state — wipe it so the next setup is clean, then surface a
+        # specific error code instead of a confusing downstream one.
+        hh_state_unset "wda_ready_${HARNESS_UDID}"
+        rm -f "$(hh_session_id_file)" 2>/dev/null || true
+        hh_die "wda_unreachable" \
+               "WDA is not responding on ${base}. The runner may have been killed (e.g. by an agent sandbox cleaning up background processes between tool calls)." \
+               "Run 'ios-harness setup' to relaunch WDA. This is normally a 5 s no-op once the build is cached."
+    fi
+}
+
 wda_launch_xcodebuild_test() {
     # wda_launch_xcodebuild_test <udid> <destination>
     # destination examples: 'platform=iOS Simulator,id=<udid>'  OR  'id=<udid>'
@@ -258,10 +290,31 @@ wda_launch_xcodebuild_test() {
 
     hh_info "Launching WDA xcodebuild test (output → $logf)"
     : > "$logf"
-    nohup xcodebuild "${args[@]}" >>"$logf" 2>&1 &
-    local pid=$!
-    echo "$pid" > "$pidf"
-    hh_info "WDA xcodebuild pid=$pid"
+    # Double-fork via /bin/sh + setsid-equivalent, so the child detaches from
+    # the calling shell's process group. AI agents (Codex, Cursor, Claude
+    # Code) often clean up background processes when a tool call ends — a
+    # plain `nohup ... &` shares the pgid and gets SIGTERMed with us. By
+    # spawning into a fresh session and disowning, the WDA process survives
+    # across tool calls and only dies when the user reboots, runs `end`, or
+    # kills it manually.
+    (
+        # Become session leader (no controlling tty), redirect i/o, exec.
+        # `setsid` is non-standard on macOS; we mimic it via subshell + nohup.
+        cd /
+        exec </dev/null >>"$logf" 2>>"$logf"
+        nohup xcodebuild "${args[@]}" >>"$logf" 2>&1 &
+        echo $! > "$pidf"
+        disown 2>/dev/null || true
+    ) &
+    # Wait briefly for the inner subshell to write the pid file.
+    local outer_pid=$!
+    disown "$outer_pid" 2>/dev/null || true
+    local i=0
+    while [[ $i -lt 20 ]] && [[ ! -s "$pidf" ]]; do
+        sleep 0.1; i=$((i+1))
+    done
+    local pid; pid=$(cat "$pidf" 2>/dev/null)
+    hh_info "WDA xcodebuild pid=${pid:-<not yet recorded>}"
 
     # Wait for "ServerURLHere" marker (max 90s) to know the WDA server is up.
     local i=0
@@ -340,7 +393,10 @@ cmd_setup() {
     fi
 
     local base
-    base=$(hh_wda_base_url 2>/dev/null || true)
+    # Skip the probe baked into hh_require_wda_base — we are *the* thing that
+    # makes WDA reachable; calling it pre-launch would always trip the
+    # liveness check and short-circuit our work.
+    HH_SKIP_WDA_PROBE=1 base=$(hh_wda_base_url 2>/dev/null || true)
 
     if [[ "$force" -eq 0 ]] && [[ -n "$base" ]] && wda_is_running "$base" 2>/dev/null; then
         # Already up — fast path.
@@ -386,7 +442,7 @@ print(json.dumps({"ok":True,"status":"already_running","udid":sys.argv[1],"kind"
     wda_launch_xcodebuild_test "$HARNESS_UDID" "$destination"
 
     # Now wait for WDA HTTP to respond.
-    base=$(hh_require_wda_base) || exit 1
+    HH_SKIP_WDA_PROBE=1 base=$(hh_require_wda_base) || exit 1
     if ! wda_wait_until_ready "$base" 90; then
         hh_die "wda_unreachable" "WebDriverAgent did not respond on $base after 90s." \
                "Keep the iPhone unlocked. Inspect $(wda_log_path "$HARNESS_UDID"). If the build needs to redo signing, run setup --force."

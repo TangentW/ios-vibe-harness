@@ -293,6 +293,10 @@ hh_wda_base_url() {
 }
 
 # Helper: get the WDA base url or die in the caller's shell.
+# Also performs a fast (~50 ms) liveness probe — if WDA isn't actually
+# responding, we wipe stale state and surface a clean wda_unreachable error
+# instead of letting downstream HTTP calls produce misleading codes like
+# screenshot_failed or app_not_installed.
 hh_require_wda_base() {
     local base
     if ! base=$(hh_wda_base_url); then
@@ -301,6 +305,22 @@ hh_require_wda_base() {
                    "Re-plug the iPhone via USB, unlock it, tap Trust on this Mac if prompted, then run 'ios-harness setup' again."
         else
             hh_die "wda_unreachable" "Cannot determine WDA base URL." "Run 'ios-harness setup'."
+        fi
+    fi
+    # Skip probe in setup itself (it is the thing that brings WDA up).
+    if [[ "${HH_SKIP_WDA_PROBE:-0}" != "1" ]]; then
+        if ! curl -sS --max-time 2 "${base}/status" 2>/dev/null \
+                | hh_python -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+    sys.exit(0 if d.get("value",{}).get("ready") else 1)
+except Exception:
+    sys.exit(1)' 2>/dev/null; then
+            hh_state_unset "wda_ready_${HARNESS_UDID}"
+            rm -f "$(hh_session_id_file)" 2>/dev/null || true
+            hh_die "wda_unreachable" \
+                   "WDA is not responding on ${base}. The runner may have been killed by an agent sandbox cleaning up background processes between tool calls." \
+                   "Run 'ios-harness setup' to relaunch WDA (typically <10 s once the build is cached)."
         fi
     fi
     echo "$base"
