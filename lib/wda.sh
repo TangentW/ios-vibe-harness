@@ -251,7 +251,7 @@ wda_launch_xcodebuild_test() {
     fi
     : > "$logf"
     hh_info "Launching WDA (output → $logf)"
-    hh_python "$HARNESS_PY/background.py" start "$pidf" "$logf" env "TEST_RUNNER_USE_PORT=$HARNESS_WDA_PORT" xcodebuild "${args[@]}" || hh_die wda_launch_failed "Cannot start WDA runner"
+    hh_python "$HARNESS_PY/background.py" start "$pidf" "$logf" env "TEST_RUNNER_USE_PORT=$HARNESS_WDA_PORT" "TEST_RUNNER_MJPEG_SERVER_PORT=$HARNESS_MJPEG_PORT" xcodebuild "${args[@]}" || hh_die wda_launch_failed "Cannot start WDA runner"
     local pid; pid=$(cat "$pidf" 2>/dev/null)
     hh_info "WDA xcodebuild pid=${pid:-<not yet recorded>}"
 
@@ -319,7 +319,7 @@ cmd_setup() {
     fi
 
     local config previous_config
-    config=$(hh_python -c 'import json,sys;print(json.dumps(sys.argv[1:]))' "$WDA_REPO" "$WDA_REF" "$(xcodebuild -version)" "$(wda_detect_team_id)" "${IOS_HARNESS_WDA_BUNDLE_ID:-}" "${IOS_HARNESS_WDA_BUNDLE_PREFIX:-com.iosharness}" "$HARNESS_WDA_PORT")
+    config=$(hh_python -c 'import json,sys;print(json.dumps(sys.argv[1:]))' "$WDA_REPO" "$WDA_REF" "$(xcodebuild -version)" "$(wda_detect_team_id)" "${IOS_HARNESS_WDA_BUNDLE_ID:-}" "${IOS_HARNESS_WDA_BUNDLE_PREFIX:-com.iosharness}" "$HARNESS_WDA_PORT" "$HARNESS_MJPEG_PORT")
     previous_config=$(hh_state_get "wda_config_${HARNESS_UDID}")
     if [[ -n "$previous_config" && "$previous_config" != "$config" ]]; then
         force=1; reason=config_changed

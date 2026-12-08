@@ -20,7 +20,9 @@ bin/ios-harness session stop
 # upload the session zip as a CI artifact
 ```
 
-For physical devices, video recording is not exposed by WDA. Capture series of screenshots instead, or use QuickTime + AVFoundation manually outside the skill.
+For physical devices, install FFmpeg (`brew install ffmpeg`) and run `setup`, then use the same recording/session commands (omit simulator-only `status-bar`). The harness reads WDA's MJPEG stream through the device tunnel and encodes a silent H.264 MP4 on the Mac: 10 fps, 1280 px long edge, fixed initial canvas with letterboxing on rotation. Existing WDA stream settings remain unchanged; custom lower source frame rates may yield repeated output frames. Recording starts only after an encoded frame arrives. Explicit stop, `session stop` and `end` wait for finalization. A `.mp4.json` sidecar records completion; stream failures cause stop/archive to fail rather than silently accepting a partial movie.
+
+The MJPEG port defaults to 9100. Set `IOS_HARNESS_MJPEG_PORT` consistently for setup and recording if needed. The physical recording backend does not require CoreDevice screen-record capability or a full Appium server. Record around the flow being investigated; UI overhead depends on the device and screen content.
 
 ## Repro from a session transcript
 

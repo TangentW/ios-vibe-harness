@@ -4,7 +4,7 @@
 
 A Cursor / Codex / Claude Code skill for AI-driven iOS UI testing on **real iPhones** and the **iOS Simulator**.
 
-- Zero install — no npm package, no MCP server, no Python pip.
+- No npm package, MCP server or Python pip dependencies; FFmpeg is required only for physical recording.
 - Works in any agent that can run shell commands.
 - Drives both real devices and simulators through WebDriverAgent (HTTP).
 - Built-in popup auto-dismisser, session artifact archive, device log capture, crash log pull, video recording, status-bar override.
@@ -14,6 +14,7 @@ A Cursor / Codex / Claude Code skill for AI-driven iOS UI testing on **real iPho
 - macOS (Apple Silicon or Intel).
 - Xcode (full app from the App Store, not just CLI tools) — for building WebDriverAgent.
 - A free or paid Apple Developer account if you're targeting a physical iPhone.
+- For physical screen recording: FFmpeg (`brew install ffmpeg`) and a running WDA (`bin/ios-harness setup`).
 - An iPhone with **Developer Mode** enabled (Settings → Privacy & Security → Developer Mode), or a booted iOS Simulator. Both work.
 
 ## Installing the skill
@@ -93,6 +94,6 @@ MIT — same as the WebDriverAgent dependency. WebDriverAgent itself is © Faceb
 
 WDA is pinned to `v16.15.3`; source/configuration changes invalidate the relevant build cache. `scan --query Email --query Password` checks both labels in one snapshot. `tap-on --identifier login --wait 5s` combines waiting and tapping; missing or ambiguous matches fail without tapping another control.
 
-Screenshots include a full PNG, a 1280 px JPEG preview and coordinate metadata, with `--from ... --crop ...` support. Open `preview_path` first. Session stop finishes recordings/log followers before verifying the archive. Physical recording depends on device capability; unsupported targets return an explicit error.
+Screenshots include a full PNG, a 1280 px JPEG preview and coordinate metadata, with `--from ... --crop ...` support. Open `preview_path` first. Session stop finishes recordings/log followers before verifying the archive. Physical recording uses WDA MJPEG + FFmpeg, producing a silent H.264 MP4 at 10 fps with a 1280 px long edge. Start confirms encoded frames, and failed/interrupted captures cannot be archived as successful recordings.
 
-Regressions: `python3 -m unittest discover -s tests -v` (local HTTP socket access required). See [validation notes](references/VALIDATION.md) for measured results and coverage.
+Regressions: `python3 -m unittest discover -s tests -v` (local HTTP socket access required; recording integration tests require FFmpeg/ffprobe). See [validation notes](references/VALIDATION.md) for measured results and coverage.

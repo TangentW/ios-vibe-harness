@@ -9,6 +9,8 @@ import tempfile
 import time
 import zipfile
 
+from recording import validate_movie
+
 
 def archive(folder, runtime):
     folder = folder.resolve()
@@ -20,10 +22,15 @@ def archive(folder, runtime):
         if pidfile.exists():
             signal = "INT" if pathfile.name.startswith("record-") else "TERM"
             subprocess.run([sys.executable, str(Path(__file__).with_name("background.py")), "stop", str(pidfile), signal], check=True)
-            if signal == "INT" and (not path.exists() or path.stat().st_size == 0):
-                raise RuntimeError(f"Recording is empty: {path}")
+            if signal == "INT":
+                validate_movie(path)
             pidfile.unlink()
         pathfile.unlink()
+    # A failed explicit stop may already have removed its runtime PID/path files.
+    movies = set(folder.rglob('*.mp4'))
+    movies.update(sidecar.with_suffix('') for sidecar in folder.rglob('*.mp4.json'))
+    for movie in movies:
+        validate_movie(movie)
     with (folder / "transcript.jsonl").open("a") as stream:
         stream.write(json.dumps({"ts": time.time(), "kind": "session.stop"}) + "\n")
     destination = folder.with_name(folder.name + ".zip")

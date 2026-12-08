@@ -37,18 +37,19 @@ record_path_file() {
 
 cmd_record() {
     local sub="${1:-}"; shift || true
+    hh_pop_udid "$@"
+    set -- ${REPLY_ARGS[@]+"${REPLY_ARGS[@]}"}
+    hh_ensure_target
     case "$sub" in
         start)
             local name=""
             while [[ $# -gt 0 ]]; do
                 case "$1" in
-                    --name) name="$2"; shift 2 ;;
+                    --name) [[ $# -ge 2 ]] || hh_die usage "Missing recording name"; name="$2"; shift 2 ;;
                     --name=*) name="${1#--name=}"; shift ;;
-                    *) shift ;;
+                    *) hh_die usage "Unknown recording option: $1" ;;
                 esac
             done
-            hh_pop_udid "$@"
-            hh_ensure_target
 
             local pidf; pidf=$(record_pid_file "$HARNESS_UDID")
             if [[ -f "$pidf" ]] && kill -0 "$(cat "$pidf")" 2>/dev/null; then
@@ -64,30 +65,42 @@ cmd_record() {
             local out_full="$out_dir/${stem}.mp4"
 
             local capture=(xcrun simctl io "$HARNESS_UDID" recordVideo --codec=h264 --force "$out_full")
+            local backend=simctl base=""
             if [[ "$HARNESS_KIND" == "physical" ]]; then
-                capture=(xcrun devicectl device capture screen-record --device "$HARNESS_UDID" --destination "$out_full" --quiet)
+                command -v ffmpeg >/dev/null 2>&1 || hh_die ffmpeg_missing "Physical recording requires FFmpeg" "Install with 'brew install ffmpeg', then run setup and record start."
+                if ! base=$(hh_require_wda_base); then
+                    printf '%s\n' "$base"
+                    return 1
+                fi
+                backend=wda-mjpeg
+                capture=(python3 "$HARNESS_PY/recording.py" run "$out_full" "$base" "$(hh_session_id_file)" "$HARNESS_MJPEG_PORT")
             fi
             : > "$HARNESS_LOG_DIR/record-$HARNESS_UDID.log"
             hh_python "$HARNESS_PY/background.py" start "$pidf" "$HARNESS_LOG_DIR/record-$HARNESS_UDID.log" "${capture[@]}" || hh_die record_start_failed "Could not start recording"
             local pid; pid=$(cat "$pidf")
             echo "$out_full" > "$(record_path_file "$HARNESS_UDID")"
-            sleep 0.5
-            if ! kill -0 "$pid" 2>/dev/null; then
-                rm -f "$pidf" "$(record_path_file "$HARNESS_UDID")"
-                if grep -q 'not supported by this device' "$HARNESS_LOG_DIR/record-$HARNESS_UDID.log"; then
-                    hh_die record_unsupported "This device does not support native screen recording" "Use screenshot for this target; simulator recording is available."
+            if [[ "$HARNESS_KIND" == "physical" ]]; then
+                local ready
+                if ! ready=$(hh_python "$HARNESS_PY/recording.py" wait "$out_full"); then
+                    hh_python "$HARNESS_PY/background.py" stop "$pidf" INT || hh_die record_stop_failed "Failed recording did not stop; inspect the recording log"
+                    rm -f "$pidf" "$(record_path_file "$HARNESS_UDID")"
+                    printf '%s\n' "$ready"
+                    return 1
                 fi
-                hh_die record_start_failed "Recording exited immediately. See $HARNESS_LOG_DIR/record-$HARNESS_UDID.log" "Check device connectivity and Xcode recording support."
+            else
+                sleep 0.5
+                if ! kill -0 "$pid" 2>/dev/null; then
+                    rm -f "$pidf" "$(record_path_file "$HARNESS_UDID")"
+                    hh_die record_start_failed "Recording exited immediately. See $HARNESS_LOG_DIR/record-$HARNESS_UDID.log" "Check simulator connectivity."
+                fi
             fi
             hh_python -c '
 import json,sys
-print(json.dumps({"ok":True,"action":"record_start","pid":int(sys.argv[1]),"path":sys.argv[2]}))
-' "$pid" "$out_full"
-            hh_session_record "screen.record_start" "{\"path\":\"$out_full\"}"
+print(json.dumps({"ok":True,"action":"record_start","pid":int(sys.argv[1]),"path":sys.argv[2],"backend":sys.argv[3]}))
+' "$pid" "$out_full" "$backend"
+            hh_session_record "screen.record_start" "$(hh_python -c 'import json,sys;print(json.dumps({"path":sys.argv[1],"backend":sys.argv[2]}))' "$out_full" "$backend")"
             ;;
         stop)
-            hh_pop_udid "$@"
-            hh_ensure_target
             local pidf pf path pid
             pidf=$(record_pid_file "$HARNESS_UDID")
             pf=$(record_path_file "$HARNESS_UDID")
@@ -95,14 +108,8 @@ print(json.dumps({"ok":True,"action":"record_start","pid":int(sys.argv[1]),"path
             pid=$(cat "$pidf"); path=$(cat "$pf" 2>/dev/null || echo "")
             hh_python "$HARNESS_PY/background.py" stop "$pidf" INT || hh_die record_stop_failed "Recording did not finish within 15 seconds" "Inspect the recording log."
             rm -f "$pidf" "$pf"
-            hh_python -c '
-import json,sys,os
-p=sys.argv[1]
-ok=os.path.exists(p) and os.path.getsize(p)>0
-print(json.dumps({"ok":ok,"action":"record_stop","path":p,"size":os.path.getsize(p) if os.path.exists(p) else 0}))
-sys.exit(0 if ok else 1)
-' "$path" || return 1
-            hh_session_record "screen.record_stop" "{\"path\":\"$path\"}"
+            hh_python "$HARNESS_PY/recording.py" validate "$path" || return 1
+            hh_session_record "screen.record_stop" "$(hh_python -c 'import json,sys;print(json.dumps({"path":sys.argv[1]}))' "$path")"
             ;;
         *) hh_die "usage" "Unknown record subcommand: $sub" "Usage: record start [--name foo]  OR  record stop" ;;
     esac

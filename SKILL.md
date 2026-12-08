@@ -22,7 +22,7 @@ bin/ios-harness end
 
 Run `doctor` when setting up a host or diagnosing an environment failure. `setup` is required for UI interaction on both target kinds; run once, then reuse the running WDA and session. Rerun after `wda_unreachable`, device reconnection or a runner crash. `setup --force` rebuilds and relaunches; ordinary UI changes do not require it.
 
-For a physical device, check Developer Mode, USB trust and Settings → Developer → Enable UI Automation when setup reports a corresponding failure. Signing needs an Apple ID in Xcode → Settings → Apple Accounts. Let the user handle sign-in, trust and keychain prompts. Native screenshot/recording and crash retrieval can work without WDA on supported Xcode versions.
+For a physical device, check Developer Mode, USB trust and Settings → Developer → Enable UI Automation when setup reports a corresponding failure. Signing needs an Apple ID in Xcode → Settings → Apple Accounts. Let the user handle sign-in, trust and keychain prompts. Native screenshots and crash retrieval can work without WDA on supported Xcode versions. Physical recording requires WDA plus FFmpeg (`brew install ffmpeg`).
 
 All device commands accept `--udid ID` to override the saved target. Do not change the saved target when validating several devices; use explicit IDs. Commands emit one JSON result to stdout, progress to stderr, and nonzero status on errors. `scan` returning `matched:false` is a successful observation, not a successful assertion.
 
@@ -99,13 +99,13 @@ Policies and supported labels: [POPUP_CATALOG.md](references/POPUP_CATALOG.md). 
 - `logs [--bundle BUNDLE] [--since 30s] [--max 100] [--grep REGEX]`: bounded simulator log history. Physical logs need optional `idevicesyslog` and capture live output; `--since` cannot recover physical history.
 - `logs --follow`: captures to a file. `session stop` stops only captures owned by that session before archiving.
 - `crashlog [--latest|--all] [--bundle BUNDLE]`: returns report paths. Physical devices use CoreDevice's `systemCrashLogs` domain. Simulator reports come from the host DiagnosticReports folder; supply `--bundle` to avoid unrelated host reports.
-- `record start [--name NAME]`, `record stop`: native simulator/physical recording. Unsupported Xcode/device combinations report failure. Stop waits for the movie to finish writing.
+- `record start [--name NAME]`, `record stop`: simulator recording uses simctl; physical recording uses WDA MJPEG + FFmpeg (10 fps, 1280 px long edge, no audio). Physical start waits for an encoded frame; stop waits for MP4 finalization. `session stop` also finishes its recordings. Physical recording keeps WDA stream settings unchanged.
 - `status-bar clean|reset`: simulator screenshot status-bar override.
 - `session start NAME [--description TEXT]`, `session info [--field path]`, `session stop`: archive workflow. Check that stop succeeds before sharing its ZIP.
 
 ## Build cache and troubleshooting
 
-The default WDA ref is pinned to `v16.15.3`. Override with `IOS_HARNESS_WDA_REF` / `IOS_HARNESS_WDA_REPO` when deliberately testing another version. Source caches are keyed by repository/ref; existing older checkouts are preserved. Simulator and device builds have separate caches, invalidated by source commit, Xcode version, platform, team or bundle ID changes. `IOS_HARNESS_WDA_BUNDLE_ID` or `IOS_HARNESS_WDA_BUNDLE_PREFIX` controls signing identity; `IOS_HARNESS_WDA_PORT` controls the WDA HTTP port.
+The default WDA ref is pinned to `v16.15.3`. Override with `IOS_HARNESS_WDA_REF` / `IOS_HARNESS_WDA_REPO` when deliberately testing another version. Source caches are keyed by repository/ref; existing older checkouts are preserved. Simulator and device builds have separate caches, invalidated by source commit, Xcode version, platform, team or bundle ID changes. `IOS_HARNESS_WDA_BUNDLE_ID` or `IOS_HARNESS_WDA_BUNDLE_PREFIX` controls signing identity; `IOS_HARNESS_WDA_PORT` controls the WDA HTTP port. `IOS_HARNESS_MJPEG_PORT` controls the recording stream port (default 9100); use the same value for setup and recording.
 
 When a command fails, use its `error_code`, message and build/runner log. Do not infer a specific iOS bug from a generic launch failure. Inspect host permissions, signing, device lock/trust and runner exit details before retrying. Grant only the access needed for device tools when an agent sandbox blocks CoreDevice.
 

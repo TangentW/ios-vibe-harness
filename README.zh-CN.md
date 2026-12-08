@@ -4,7 +4,7 @@
 
 一个面向 Cursor / Codex / Claude Code 的 Skill，用于在 **真机 iPhone** 和 **iOS 模拟器** 上做 AI 驱动的 UI 测试与调试。
 
-- **零安装**——不引入任何 npm 包、不需要 MCP 服务、不需要 pip 装 Python 依赖。
+- 不引入 npm 包、MCP 服务或 Python pip 依赖；真机录屏额外使用 FFmpeg。
 - 兼容任何能执行 Shell 命令的 AI Agent。
 - 真机和模拟器统一通过 WebDriverAgent (HTTP) 驱动，动作语义一致。
 - 内建：iOS 系统弹窗自动处置、测试会话工件归档、设备/崩溃日志抓取、屏幕录制、状态栏整理。
@@ -13,6 +13,7 @@
 
 - macOS（Apple Silicon 或 Intel 均可）。
 - Xcode（必须装 App Store 的完整版，不是只装 CLI Tools）——用于构建 WebDriverAgent。
+- 真机录屏还需要 FFmpeg（`brew install ffmpeg`）以及已启动的 WDA（`bin/ios-harness setup`）。
 - 如果要驱动真机 iPhone，需要一个 Apple Developer 账号（免费 Apple ID 也可以，但每 7 天要重签）。
 - 一台 **开启了 Developer Mode** 的 iPhone（设置 → 隐私与安全性 → 开发者模式），或者一个已启动的 iOS Simulator，二选一即可。
 
@@ -89,6 +90,6 @@ MIT，与 WebDriverAgent 一致。WebDriverAgent 本体的版权归 Facebook / A
 
 默认 WDA 固定为 `v16.15.3`，按源码、Xcode、平台和签名配置复用构建缓存。`scan --query Email --query Password` 从同一份快照检查多个标签；`tap-on --identifier login --wait 5s` 合并等待与点击，未命中或存在歧义时明确失败。
 
-截图同时生成完整 PNG、长边 1280 px 的 JPEG 预览及坐标信息；支持 `--from ... --crop ...` 复用原图。优先查看 `preview_path`。会话归档前会停止所属录屏与日志采集，并验证 ZIP。真机原生录屏取决于设备能力，不支持时返回明确错误。
+截图同时生成完整 PNG、长边 1280 px 的 JPEG 预览及坐标信息；支持 `--from ... --crop ...` 复用原图。优先查看 `preview_path`。会话归档前会停止所属录屏与日志采集，并验证 ZIP。真机录屏使用 WDA MJPEG + FFmpeg，输出无声 H.264 MP4，10 fps、长边 1280 px。收到编码帧才报告启动成功，录制异常时不会把残缺视频误报为归档成功。
 
-回归测试：`python3 -m unittest discover -s tests -v`，需要本机 HTTP 端口权限。实测数据见 [验证记录](references/VALIDATION.md)。
+回归测试：`python3 -m unittest discover -s tests -v`，需要本机 HTTP 端口权限；录屏集成测试还需要 FFmpeg/ffprobe。实测数据见 [验证记录](references/VALIDATION.md)。

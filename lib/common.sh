@@ -30,6 +30,7 @@ mkdir -p "$HARNESS_STATE_DIR" "$HARNESS_SESSIONS_DIR" "$HARNESS_WDA_BUILD_DIR" \
 
 # Default WDA HTTP port. Real device requires the per-device tunnel IP plus this port.
 HARNESS_WDA_PORT="${IOS_HARNESS_WDA_PORT:-8100}"
+HARNESS_MJPEG_PORT="${IOS_HARNESS_MJPEG_PORT:-9100}"
 
 # ---------- logging ----------
 hh_log() {

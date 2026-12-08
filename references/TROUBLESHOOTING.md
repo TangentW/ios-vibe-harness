@@ -88,9 +88,9 @@ Apple does not expose privacy reset via CLI on physical devices. Workaround: `un
 
 A `record start` is already active. Run `record stop` first.
 
-### `record_unsupported_device`
+### `ffmpeg_missing` / `record_start_failed`
 
-Screen recording on physical iPhone is not exposed by WDA. Use QuickTime Player (File → New Movie Recording → camera dropdown → your iPhone) for now.
+Physical recording requires `brew install ffmpeg` and a running WDA (`setup`). Inspect `logs/record-<udid>.log` for encoder/stream errors. If using a custom MJPEG port, set `IOS_HARNESS_MJPEG_PORT` consistently for setup and recording. Start succeeds only once FFmpeg encodes a frame; HTTP proxy settings are bypassed for the device tunnel.
 
 ### `screenshot_failed`
 
@@ -281,9 +281,9 @@ A USB-connected phone can also have a disconnected tunnel. The harness probes de
 
 Confirm the failing bundle ID in the build log. XCUITest app IDs end in `.xctrunner`. Opening the cached WDA project in Xcode and selecting the existing team can refresh provisioning; if manual setup is necessary, ensure the generated profile covers the exact runner ID. Preserve existing customized projects. A signed runner may still require the user to trust the developer certificate under Settings → General → VPN & Device Management.
 
-## Native recording unsupported
+## Interrupted physical recording
 
-Some Xcode versions expose `devicectl device capture screen-record` while the connected iPhone does not advertise that capability. `record_unsupported` means this combination cannot record through CoreDevice. Screenshots and Simulator recording remain available.
+Physical recording now uses WDA MJPEG + FFmpeg, independent of CoreDevice screen-record support. A dropped stream is recorded as a failure in the movie's `.json` sidecar. Stop/archive report failure even when a partial MP4 exists. Preserve the movie and recording log for diagnosis; move the failed movie and its sidecar out of the session if you deliberately want to archive the remaining artifacts.
 
 ## Recovery cookbook
 

@@ -82,6 +82,13 @@ print(json.dumps({"id":sys.argv[1],"pass":sys.argv[2]=="true","message":sys.argv
             "Install via Homebrew: brew install curl"
     fi
 
+    # Optional dependency for physical recording only.
+    if command -v ffmpeg >/dev/null 2>&1; then
+        add_check "ffmpeg" true "FFmpeg available for physical-device recording"
+    else
+        add_check "ffmpeg" false "FFmpeg missing (only required for physical-device recording)" "brew install ffmpeg"
+    fi
+
     # 7. xcodebuild reachable
     if command -v xcodebuild >/dev/null 2>&1; then
         local v
