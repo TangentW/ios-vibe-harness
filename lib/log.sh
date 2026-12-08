@@ -9,7 +9,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 cmd_logs() {
     # Default cap is 100 lines (was 200). For long captures use --follow which
     # streams to a file in the session and only returns the path.
-    local bundle="" since="" follow=0 max_lines=100 grep_pat=""
+    local bundle="" since="30s" follow=0 max_lines=100 grep_pat=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --bundle) bundle="$2"; shift 2 ;;
@@ -40,11 +40,11 @@ cmd_logs() {
                 hh_die "log_already_running" "log streaming already active (pid $(cat "$pidf"))" \
                        "Run 'logs' without --follow first, or call 'end' to clean up."
             fi
-            local pred=""
-            [[ -n "$bundle" ]] && pred="--predicate \"subsystem == '$bundle' OR processImagePath CONTAINS '$bundle'\""
-            nohup bash -c "xcrun simctl spawn $HARNESS_UDID log stream --style compact $pred" >>"$logf" 2>&1 &
-            local pid=$!
-            echo "$pid" > "$pidf"
+            local pred=()
+            [[ -n "$bundle" ]] && pred+=(--predicate "subsystem == '$bundle' OR processImagePath CONTAINS '$bundle'")
+            hh_python "$HARNESS_PY/background.py" start "$pidf" "$logf" xcrun simctl spawn "$HARNESS_UDID" log stream --style compact ${pred[@]+"${pred[@]}"} || hh_die log_start_failed "Cannot start log stream"
+            local pid; pid=$(cat "$pidf")
+            printf '%s\n' "$logf" > "${pidf%.pid}.path"
             hh_python -c '
 import json,sys
 print(json.dumps({"ok":True,"action":"log_follow","pid":int(sys.argv[1]),"path":sys.argv[2]}))
@@ -56,7 +56,7 @@ print(json.dumps({"ok":True,"action":"log_follow","pid":int(sys.argv[1]),"path":
         local since_arg=()
         [[ -n "$since" ]] && since_arg+=(--last "$since")
         local out
-        out=$(xcrun simctl spawn "$HARNESS_UDID" log show --style compact ${since_arg[@]+"${since_arg[@]}"} ${pred[@]+"${pred[@]}"} 2>/dev/null)
+        out=$(xcrun simctl spawn "$HARNESS_UDID" log show --style compact ${since_arg[@]+"${since_arg[@]}"} ${pred[@]+"${pred[@]}"} 2>/dev/null) || hh_die log_read_failed "Cannot read simulator logs"
         if [[ -n "$grep_pat" ]]; then
             out=$(printf '%s\n' "$out" | grep -E "$grep_pat" || true)
         fi
@@ -65,7 +65,7 @@ print(json.dumps({"ok":True,"action":"log_follow","pid":int(sys.argv[1]),"path":
         printf '%s\n' "$out" | hh_python -c '
 import json,sys
 text=sys.stdin.read()
-lines=text.splitlines()
+lines=[line for line in text.splitlines() if line]
 print(json.dumps({"ok":True,"count":len(lines),"lines":lines},separators=(",",":")))
 '
         return 0
@@ -86,9 +86,9 @@ print(json.dumps({"ok":True,"count":len(lines),"lines":lines},separators=(",",":
             fi
             local args=(-u "$HARNESS_UDID")
             [[ -n "$bundle" ]] && args+=(-p "$bundle")
-            nohup idevicesyslog "${args[@]}" >>"$logf" 2>&1 &
-            local pid=$!
-            echo "$pid" > "$pidf"
+            hh_python "$HARNESS_PY/background.py" start "$pidf" "$logf" idevicesyslog "${args[@]}" || hh_die log_start_failed "Cannot start log stream"
+            local pid; pid=$(cat "$pidf")
+            printf '%s\n' "$logf" > "${pidf%.pid}.path"
             hh_python -c '
 import json,sys
 print(json.dumps({"ok":True,"action":"log_follow","pid":int(sys.argv[1]),"path":sys.argv[2]}))
@@ -98,14 +98,16 @@ print(json.dumps({"ok":True,"action":"log_follow","pid":int(sys.argv[1]),"path":
         local args=(-u "$HARNESS_UDID")
         [[ -n "$bundle" ]] && args+=(-p "$bundle")
         local raw
-        raw=$(hh_with_timeout 5 idevicesyslog "${args[@]}" 2>/dev/null || true)
+        local code=0
+        raw=$(hh_with_timeout 5 idevicesyslog "${args[@]}" 2>/dev/null) || code=$?
+        [[ "$code" -eq 0 || "$code" -eq 124 ]] || hh_die log_read_failed "idevicesyslog exited with code $code"
         if [[ -n "$grep_pat" ]]; then
             raw=$(printf '%s\n' "$raw" | grep -E "$grep_pat" || true)
         fi
         printf '%s\n' "$raw" | tail -n "$max_lines" \
             | hh_python -c '
 import json,sys
-lines=sys.stdin.read().splitlines()
+lines=[line for line in sys.stdin.read().splitlines() if line]
 print(json.dumps({"ok":True,"source":"idevicesyslog","count":len(lines),"lines":lines},separators=(",",":")))
 '
         return 0
@@ -142,58 +144,11 @@ cmd_crashlog() {
     [[ -n "$out_dir" ]] || out_dir="$HARNESS_HOME/crashlogs/$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$out_dir/crashlogs"
 
-    local copied=()
-    if [[ "$HARNESS_KIND" == "simulator" ]]; then
-        # Simulator crashes go to ~/Library/Logs/DiagnosticReports/.
-        local src="$HOME/Library/Logs/DiagnosticReports"
-        if [[ ! -d "$src" ]]; then
-            hh_python -c 'print("{\"ok\":true,\"crashes\":[]}")'
-            return 0
-        fi
-        local files
-        if [[ -n "$bundle" ]]; then
-            files=$(ls -t "$src" 2>/dev/null | grep -i -E "\\.ips$|\\.crash$" | head -100 \
-                    | while read f; do
-                        if grep -l "$bundle" "$src/$f" >/dev/null 2>&1; then echo "$f"; fi
-                    done)
-        else
-            files=$(ls -t "$src" 2>/dev/null | grep -i -E "\\.ips$|\\.crash$" | head -100)
-        fi
-        local count=0
-        for f in $files; do
-            cp "$src/$f" "$out_dir/crashlogs/" 2>/dev/null || continue
-            copied+=("$out_dir/crashlogs/$f")
-            count=$((count+1))
-            if [[ "$mode" == "latest" ]] && [[ $count -ge 1 ]]; then break; fi
-            if [[ "$mode" == "latest" ]] && [[ $count -ge 3 ]]; then break; fi
-        done
-    else
-        # Physical device: use devicectl to copy crash logs.
-        if xcrun --find devicectl >/dev/null 2>&1; then
-            xcrun devicectl device process list --device "$HARNESS_UDID" --json-output /dev/stdout >/dev/null 2>&1 || true
-            # devicectl crashlog APIs are limited. Use Xcode's "Window → Devices and Simulators" path manually.
-            # Fallback: fetch via /var/mobile/Library/Logs/CrashReporter through devicectl device copy.
-            xcrun devicectl device fetchAllCrashLogs --device "$HARNESS_UDID" --output "$out_dir/crashlogs" >/dev/null 2>&1 || true
-        fi
-        # Walk what we got.
-        while IFS= read -r f; do
-            copied+=("$f")
-        done < <(find "$out_dir/crashlogs" -type f 2>/dev/null)
-    fi
+    local result
+    result=$(hh_python "$HARNESS_PY/crashlogs.py" --kind "$HARNESS_KIND" --udid "$HARNESS_UDID" --directory "$out_dir/crashlogs" --mode "$mode" --bundle "$bundle") || { printf '%s\n' "$result"; return 1; }
+    printf '%s\n' "$result"
+    hh_session_record "log.crashlog" "$result"
 
-    hh_python -c '
-import json, os, sys
-files = sys.argv[2:]
-folder = sys.argv[1] or None
-print(json.dumps(
-    {"ok": True, "count": len(files), "files": files, "folder": folder if files else None},
-    separators=(",", ":")
-))
-' "$out_dir/crashlogs" ${copied[@]+"${copied[@]}"}
-    hh_session_record "log.crashlog" "$(hh_python -c '
-import json,sys
-print(json.dumps({"count":len(sys.argv)-1,"files":list(sys.argv[1:])}))
-' ${copied[@]+"${copied[@]}"})"
 }
 
 case "${1:-}" in

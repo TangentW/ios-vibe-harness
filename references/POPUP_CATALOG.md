@@ -18,7 +18,7 @@ Reference for the rules in `data/popup_rules.json`. iOS shows blocking dialogs c
 | `permission_localnetwork`  | "find and connect to devices on your local network" | Allow                      | `--deny`                                   |
 | `permission_tracking`      | "track your activity" (ATT)                         | **Ask App Not to Track**   | `--allow`                                  |
 | `ios_software_update`      | "ios x.x is available"                              | Later / Not Now            | (don't override)                           |
-| `trust_this_computer`      | "trust this computer"                               | Trust                      | `--deny`                                   |
+| `trust_this_computer`      | "trust this computer"                               | Don’t Trust                | user handles initial trust                                   |
 | `save_password`            | "save this password"                                | Not Now                    | `--allow`                                  |
 | `rate_app`                 | "enjoying X?" / "rate this app"                     | Not Now / No Thanks        | (don't override)                           |
 | `subscribe_apple`          | "sign in with apple id"                             | Cancel                     | (handle manually if testing Apple sign-in) |
@@ -32,14 +32,14 @@ Reference for the rules in `data/popup_rules.json`. iOS shows blocking dialogs c
 
 ## How matching works
 
-1. The skill reads the full UI tree (`describe --nested`).
+1. The skill reads visible alerts/sheets (`describe --nested --alerts-only --limit 0`).
 2. It joins every visible `label`, `name`, and `value` into one big string.
 3. It runs each rule's `signals` (case-insensitive regex) against that string. The first signal that matches wins — order in `popup_rules.json` is significant.
 4. It picks one of the rule's button kinds (`allow` / `deny` / `default`) per the `--policy`:
   - `--auto` (default): use the rule's `auto` recommendation.
-  - `--allow`: prefer the `allow` button.
-  - `--deny`: prefer the `deny` button.
-5. It looks for an element whose label/name/value matches one of the chosen button labels (case-insensitive, exact preferred over substring).
+  - `--allow`: require the `allow` button.
+  - `--deny`: require the `deny` button.
+5. It looks for an element whose label/name/value matches one of the chosen button labels (case-insensitive exact match, enabled buttons only).
 6. It taps that element's center.
 
 If no button matches, the rule "doesn't apply" — the dismisser moves to the next rule. If no rule applies, returns `{found: false}` — your code is free to handle the popup itself.

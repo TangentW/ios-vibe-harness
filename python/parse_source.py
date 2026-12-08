@@ -37,7 +37,7 @@ import json
 import re
 import sys
 import xml.etree.ElementTree as ET
-from typing import Iterator, Optional
+from typing import Optional
 
 INTERACTIVE_TYPES = {
     "Button",
@@ -96,12 +96,6 @@ def region_box(name: str, w: int, h: int) -> tuple[int, int, int, int]:
     return 0, 0, w, h
 
 
-def walk(node: ET.Element) -> Iterator[ET.Element]:
-    yield node
-    for child in node:
-        yield from walk(child)
-
-
 def to_element(e: ET.Element, verbose: bool) -> dict:
     a = e.attrib
     try:
@@ -156,145 +150,116 @@ def text_haystack(el: dict) -> str:
     return " | ".join(filter(None, [el.get("label"), el.get("name"), el.get("value")])).lower()
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--region", default="full")
-    ap.add_argument("--query", default="")
-    ap.add_argument("--screen-w", type=int, default=393)
-    ap.add_argument("--screen-h", type=int, default=852)
-    ap.add_argument("--interactive-only", action="store_true")
-    ap.add_argument("--nested", action="store_true",
-                    help="Keep unlabeled container nodes (otherwise dropped)")
-    ap.add_argument("--include-unlabeled", action="store_true",
-                    help="Keep tappable elements (Button/Cell/Switch/...) even when "
-                         "they have no label/name/value. Useful for SwiftUI apps that "
-                         "skip accessibilityLabel.")
-    ap.add_argument("--max", dest="max_elements", type=int, default=30,
-                    help="Cap elements in output; remainder summarized as truncated=true")
-    ap.add_argument("--pretty", action="store_true",
-                    help="Pretty-print JSON (default: compact, AI-friendly)")
-    ap.add_argument("--verbose", action="store_true",
-                    help="Keep all metadata fields (enabled/visible/accessible)")
-    args = ap.parse_args()
-
-    raw = sys.stdin.read()
-    if not raw.strip():
-        out = {"elements": [], "warning": "Empty source from WDA. Is the screen rendering?"}
-        print(json.dumps(out, indent=2 if args.pretty else None,
-                         separators=(",", ":") if not args.pretty else None))
-        return 0
-
+def parse_source(raw, *, region="full", queries=(), exact=False, identifier=None,
+                 screen_w=None, screen_h=None, interactive_only=False, nested=False,
+                 include_unlabeled=False, max_elements=30, verbose=False, alerts_only=False):
     if raw.lstrip().startswith("{"):
-        try:
-            obj = json.loads(raw)
-            raw = obj.get("value", "") if isinstance(obj.get("value"), str) else json.dumps(obj.get("value"))
-        except Exception:
-            pass
-
-    try:
-        root = ET.fromstring(raw)
-    except ET.ParseError as e:
-        m = re.search(r"<XCUIElementType[^>]*?[\s\S]+?</XCUIElementType\w+>", raw)
-        if not m:
-            print(json.dumps({"ok": False, "error_code": "source_parse", "message": f"Failed to parse: {e}"}))
-            return 1
-        try:
-            root = ET.fromstring(m.group(0))
-        except ET.ParseError as e2:
-            print(json.dumps({"ok": False, "error_code": "source_parse", "message": f"Failed to parse: {e2}"}))
-            return 1
-
-    box = region_box(args.region, args.screen_w, args.screen_h)
-    q = args.query.strip().lower()
-
-    visible_in_region: list[dict] = []
-    matches_query: list[dict] = []
-    matches_query_offscreen: list[dict] = []
-
-    for node in walk(root):
-        if not node.tag.startswith("XCUIElementType"):
-            continue
-        el = to_element(node, args.verbose)
-        if el["frame"][2] == 0 or el["frame"][3] == 0:
-            continue
-        is_interactive = el["type"] in INTERACTIVE_TYPES or el["type"] == "StaticText"
-        # Drop unlabeled elements by default. Two opt-ins to keep them:
-        #   --nested              keep ALL unlabeled nodes (containers + leaves)
-        #   --include-unlabeled   keep ONLY unlabeled tappable types (Button, Cell, ...)
-        #                         — much more targeted; useful for SwiftUI apps that
-        #                         omit accessibilityLabel on icon buttons.
-        if not (el.get("label") or el.get("name") or el.get("value")):
-            if args.nested:
-                pass
-            elif args.include_unlabeled and is_interactive and el["type"] != "StaticText":
-                # Tag it so the caller can recognize unlabeled buttons in the output.
-                el["unlabeled"] = True
-            else:
+        obj = json.loads(raw)
+        if obj.get("ok") is False:
+            return obj
+        raw = obj.get("value")
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("WDA returned no UI source")
+    root = ET.fromstring(raw)
+    for node in root.iter():
+        if normalize_type(node.tag) in ("Application", "Window"):
+            frame = to_element(node, False)["frame"]
+            if frame[2] > 0 and frame[3] > 0:
+                screen_w, screen_h = frame[2:]
+                break
+    if not screen_w or not screen_h:
+        raise ValueError("UI source has no screen dimensions")
+    box = region_box(region, screen_w, screen_h)
+    roots = [root]
+    if alerts_only:
+        roots = [node for node in root.iter() if normalize_type(node.tag) in ("Alert", "Sheet")]
+    visible = []
+    offscreen = []
+    seen = set()
+    for subtree in roots:
+        for node in subtree.iter():
+            if not node.tag.startswith("XCUIElementType"):
                 continue
-        in_region = in_box(el, box)
-        if args.interactive_only and not is_interactive:
-            continue
-        # Re-check visibility/enabled from the original node attributes.
-        a = node.attrib
-        v = to_bool(a.get("visible")) if a.get("visible") is not None else True
-        en = to_bool(a.get("enabled"))
-        if in_region and v and (en or el["type"] == "StaticText"):
-            visible_in_region.append(el)
-        if q:
-            hay = text_haystack(el)
-            if q in hay:
-                if in_region and v:
-                    matches_query.append(el)
-                else:
-                    matches_query_offscreen.append(el)
+            el = to_element(node, verbose)
+            if min(el["frame"][2:]) <= 0:
+                continue
+            interactive = el["type"] in INTERACTIVE_TYPES or el["type"] == "StaticText"
+            if interactive_only and not interactive:
+                continue
+            if not any(el.get(k) for k in ("label", "name", "value")):
+                if not nested and not (include_unlabeled and interactive and el["type"] != "StaticText"):
+                    continue
+                if not nested:
+                    el["unlabeled"] = True
+            # Equal text in different rows represents different controls.
+            key = (el["type"], tuple(el["frame"]), el.get("label"), el.get("name"), el.get("value"))
+            if key in seen:
+                continue
+            seen.add(key)
+            is_visible = node.attrib.get("visible", "true").lower() == "true"
+            (visible if in_box(el, box) and is_visible else offscreen).append(el)
 
-    # De-duplicate: containers + their leaf often share label/frame; keep the smallest.
-    def dedup(elements: list[dict]) -> list[dict]:
-        seen: dict[tuple, dict] = {}
-        for el in elements:
-            key = (el.get("label"), el.get("name"), el.get("value"))
-            if not any(key):
-                key = ("", "", "", el["type"], tuple(el["frame"]))
-            cur = seen.get(key)
-            area = el["frame"][2] * el["frame"][3]
-            if cur is None or area < cur["frame"][2] * cur["frame"][3]:
-                seen[key] = el
-        return list(seen.values())
+    def limited(elements):
+        result = {"elements": elements[:max_elements] if max_elements else elements}
+        if max_elements and len(elements) > max_elements:
+            result.update(truncated=True, total=len(elements))
+        return result
 
-    out: dict = {}
-    warning = None
-    if q:
-        if matches_query:
-            chosen = dedup(matches_query)
-        elif matches_query_offscreen:
-            chosen = dedup(matches_query_offscreen)
-            warning = (
-                f"Element matching '{args.query}' is off-screen or in a different region. "
-                "Swipe to bring it into view, then re-scan."
-            )
-        else:
-            chosen = dedup(visible_in_region)
-            warning = f"No element matching '{args.query}'. Showing visible interactive elements in the region."
+    def match(query):
+        q = query.strip().casefold()
+        def matches(el):
+            if identifier is not None:
+                return (el.get("name") or el.get("label") or "").casefold() == q
+            fields = [(el.get(k) or "").casefold() for k in ("label", "name", "value")]
+            return q in fields if exact else any(q in field for field in fields)
+        hits = [el for el in visible if matches(el)]
+        result = {"query": query, "matched": bool(hits), **limited(hits)}
+        if not hits:
+            hidden = [el for el in offscreen if matches(el)]
+            result["warning"] = "offscreen" if hidden else "not_found"
+            result["nearby"] = list(dict.fromkeys(el.get("label") or el.get("name") or "" for el in visible))[:3]
+        return result
+
+    result = {"ok": True, "region": region, "screen": [screen_w, screen_h]}
+    query_list = [identifier] if identifier is not None else list(queries)
+    if len(query_list) == 1:
+        result.update(match(query_list[0]))
+    elif query_list:
+        result["results"] = [match(query) for query in query_list]
+        result["matched"] = all(item["matched"] for item in result["results"])
     else:
-        chosen = dedup(visible_in_region)
+        result.update(limited(visible))
+    return result
 
-    total = len(chosen)
-    if args.max_elements and total > args.max_elements:
-        out["elements"] = chosen[: args.max_elements]
-        out["truncated"] = True
-        out["total"] = total
-    else:
-        out["elements"] = chosen
-        if total != len(out["elements"]):
-            out["total"] = total
-    if warning:
-        out["warning"] = warning
 
-    if args.pretty:
-        print(json.dumps(out, indent=2))
-    else:
-        print(json.dumps(out, separators=(",", ":")))
-    return 0
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--region", default="full", choices=["full", "top-half", "bottom-half", "top-left", "top-right", "bottom-left", "bottom-right"])
+    ap.add_argument("--query", action="append", default=[])
+    ap.add_argument("--exact", action="store_true")
+    ap.add_argument("--identifier")
+    ap.add_argument("--screen-w", type=int)
+    ap.add_argument("--screen-h", type=int)
+    ap.add_argument("--interactive-only", action="store_true")
+    ap.add_argument("--nested", action="store_true")
+    ap.add_argument("--include-unlabeled", action="store_true")
+    ap.add_argument("--alerts-only", action="store_true")
+    ap.add_argument("--max", type=int, default=30)
+    ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--pretty", action="store_true")
+    args = ap.parse_args()
+    try:
+        result = parse_source(sys.stdin.read(), region=args.region, queries=args.query,
+                              exact=args.exact, identifier=args.identifier,
+                              screen_w=args.screen_w, screen_h=args.screen_h,
+                              interactive_only=args.interactive_only, nested=args.nested,
+                              include_unlabeled=args.include_unlabeled, max_elements=args.max,
+                              verbose=args.verbose, alerts_only=args.alerts_only)
+    except (ValueError, ET.ParseError) as error:
+        result = {"ok": False, "error_code": "source_parse", "message": str(error)}
+    print(json.dumps(result, ensure_ascii=False, indent=2 if args.pretty else None,
+                     separators=None if args.pretty else (",", ":")))
+    return 0 if result.get("ok") else 1
 
 
 if __name__ == "__main__":

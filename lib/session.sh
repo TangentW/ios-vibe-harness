@@ -21,15 +21,19 @@ cmd_start() {
     existing=$(hh_state_get "current_session_path")
     if [[ -n "$existing" ]] && [[ -d "$existing" ]]; then
         hh_warn "An open session already exists at $existing — closing it first."
-        cmd_stop >/dev/null 2>&1 || true
+        cmd_stop >/dev/null || return 1
     fi
 
     local ts; ts=$(date +"%Y%m%d-%H%M%S")
-    local safe; safe=$(echo "$name" | tr -c 'a-zA-Z0-9._-' '-' | sed 's/-\+/-/g')
-    local dir="$HARNESS_SESSIONS_DIR/${ts}-${safe}"
-    mkdir -p "$dir"
+    local safe; safe=$(printf '%s' "$name" | tr -c 'a-zA-Z0-9._-' '-' | sed 's/-\+/-/g')
+    local dir
+    dir=$(mktemp -d "$HARNESS_SESSIONS_DIR/${ts}-${safe}.XXXXXX") || hh_die session_create_failed "Cannot create session directory"
     : > "$dir/transcript.jsonl"
 
+    local udid="${IOS_HARNESS_UDID:-$(hh_state_get current_udid)}" kind=""
+    if [[ -n "$udid" ]]; then
+        if hh_is_physical_udid "$udid"; then kind=physical; else kind=simulator; fi
+    fi
     hh_python -c '
 import json, os, sys, time
 meta={
@@ -41,7 +45,7 @@ meta={
     "host": os.uname().nodename,
 }
 print(json.dumps(meta, indent=2))
-' "$name" "$desc" "$(hh_state_get current_udid)" "$(hh_state_get current_kind)" > "$dir/meta.json"
+' "$name" "$desc" "$udid" "$kind" > "$dir/meta.json"
 
     hh_state_set "current_session_path" "$dir"
 
@@ -56,34 +60,11 @@ cmd_stop() {
     [[ -n "$sp" ]] || hh_die "no_session" "No active session." "Run 'session start <name>' first."
     [[ -d "$sp" ]] || hh_die "no_session" "Session folder gone: $sp" ""
 
-    # Append a closing entry.
-    hh_python - "$sp/transcript.jsonl" <<'PY'
-import json, sys, time
-path = sys.argv[1]
-with open(path, "a") as f:
-    f.write(json.dumps({"ts": time.time(), "kind": "session.stop"}) + "\n")
-PY
-
-    # Try to make a zip of the entire folder for easy sharing.
-    local zipf="${sp}.zip"
-    rm -f "$zipf"
-    if command -v zip >/dev/null 2>&1; then
-        (cd "$(dirname "$sp")" && zip -qr "$(basename "$zipf")" "$(basename "$sp")") || true
-    fi
-
+    local result
+    result=$(hh_python "$HARNESS_PY/session_archive.py" "$sp" "$HARNESS_RUNTIME_DIR") || { printf '%s\n' "$result"; return 1; }
     hh_state_unset "current_session_path"
+    printf '%s\n' "$result"
 
-    # Compute summary of artifact counts.
-    hh_python - "$sp" "$zipf" <<'PY'
-import json, os, sys
-folder, zipf = sys.argv[1], sys.argv[2]
-counts = {"png": 0, "mp4": 0, "log": 0, "json": 0, "ips": 0, "crash": 0, "other": 0}
-for root, dirs, files in os.walk(folder):
-    for f in files:
-        ext = f.split(".")[-1].lower()
-        counts[ext if ext in counts else "other"] += 1
-print(json.dumps({"ok": True, "action": "session_stop", "path": folder, "zip": zipf if os.path.exists(zipf) else None, "artifacts": counts}, indent=2))
-PY
 }
 
 cmd_info() {

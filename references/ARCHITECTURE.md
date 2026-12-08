@@ -9,7 +9,7 @@ Most existing iOS automation tooling ships as a separate process that the AI age
 1. **Configuration burden**: the user installs an npm or Python package, then per-agent (Cursor, Codex, Claude Code) edits a JSON/TOML file to register it. Easy to get wrong, hard to debug.
 2. **State opacity**: when the bridge process crashes or hangs, the AI sees a stuck request, not a fixable error. Diagnosis is slow.
 
-Skills run as plain shell commands the AI invokes directly. There's no daemon to misconfigure, no persistent state outside `~/.ios-vibe-harness/`, and every error becomes a structured JSON the AI can reason about. The trade-off: each command pays the WDA-HTTP round-trip cost. In practice that's <100ms per call after WDA is up, which is negligible compared to UI animation timing.
+Skills run as plain shell commands the AI invokes directly. There's no daemon to misconfigure, no persistent state outside `~/.ios-vibe-harness/`, and every error becomes a structured JSON the AI can reason about. The trade-off: each command pays the WDA-HTTP round-trip cost. Latency depends on the UI snapshot and device. The Python UI helper combines transport, parsing, matching and polling within one process; repeated scan queries share one source snapshot.
 
 ## Component diagram
 

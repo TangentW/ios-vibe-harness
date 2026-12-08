@@ -9,15 +9,14 @@ Worked playbooks for common iOS testing tasks. Each plays the AI's role: you'd r
 Goal: make sure a freshly-installed app gets through onboarding without crashing, screenshot every screen, end on the home tab.
 
 ```bash
-UDID=$(bin/ios-harness devices | python3 -c 'import json,sys
-d=json.load(sys.stdin); ds=d["simulators"]+d["physical"]; print(ds[0]["udid"])')
-bin/ios-harness use "$UDID"
+bin/ios-harness devices
+bin/ios-harness use <simulator-udid>
 bin/ios-harness setup
 
 bin/ios-harness session start onboarding-regression \
   --description "First-launch sanity for v$(date +%Y%m%d)"
 
-# Force the same starting state every run
+# Only for a disposable test installation whose data may be erased
 bin/ios-harness terminate com.example.myapp
 bin/ios-harness reset-privacy com.example.myapp --service all  # simulator only
 bin/ios-harness uninstall com.example.myapp
@@ -42,7 +41,7 @@ d=json.load(open("/tmp/scan.json"))
 for e in d["elements"]:
     for f in ("label","name","value"):
         v=(e.get(f) or "").strip()
-        if v in {"Continue","Next","Get Started","Done","Allow","OK"}:
+        if v in {"Continue","Next","Get Started","Done"}:
             print(v); break
     else: continue
     break
@@ -153,8 +152,8 @@ bin/ios-harness logs --bundle com.example.myapp --follow
 bin/ios-harness tap-on "Sync Now"
 
 # After repro
-bin/ios-harness end                  # stops the log follower
 bin/ios-harness crashlog --latest
+bin/ios-harness session stop         # stops its follower before creating the ZIP
 # Both the console log and the .ips crash report end up in the session folder.
 ```
 
@@ -191,9 +190,9 @@ IOS_HARNESS_HOME=$HOME/.ios-vibe-harness/B bin/ios-harness use "$SIM_B_UDID" &
 wait
 
 # Drive A and B in parallel:
-IOS_HARNESS_HOME=$HOME/.ios-vibe-harness/A bin/ios-harness setup &
-IOS_HARNESS_HOME=$HOME/.ios-vibe-harness/B bin/ios-harness setup &
+IOS_HARNESS_HOME=$HOME/.ios-vibe-harness/A IOS_HARNESS_WDA_PORT=8100 bin/ios-harness setup &
+IOS_HARNESS_HOME=$HOME/.ios-vibe-harness/B IOS_HARNESS_WDA_PORT=8101 bin/ios-harness setup &
 wait
 ```
 
-Each `IOS_HARNESS_HOME` gets its own WDA build, sessions, and tunnels. Use different WDA ports too via `IOS_HARNESS_WDA_PORT` to avoid collisions on physical devices.
+Each `IOS_HARNESS_HOME` gets its own WDA build, sessions, and tunnels. Use distinct `IOS_HARNESS_WDA_PORT` values for simultaneous simulators and keep each value on subsequent commands. Physical devices have separate tunnel addresses.

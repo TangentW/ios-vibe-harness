@@ -6,6 +6,12 @@ set -o pipefail
 # shellcheck disable=SC1091
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 
+app_post() {
+    local base result
+    base=$(hh_wda_base_url) || hh_die wda_unreachable "Cannot resolve the device tunnel" "Run setup."
+    result=$(hh_python "$HARNESS_PY/wda_request.py" "$base" POST "$1" --body-json "$2" --session-file "$(hh_session_id_file)" --ensure-session --timeout 30) || { printf '%s\n' "$result"; return 1; }
+}
+
 cmd_apps() {
     # Default behavior: User apps only (System apps are usually noise for testing).
     # Use --system or --all to override. Output is compact, capped at --limit (200).
@@ -53,12 +59,12 @@ if truncated: res["truncated"]=True; res["total"]=total
 print(json.dumps(res, indent=2 if pretty else None,
                  separators=None if pretty else (",",":")))
 ' "$filter" "$limit" "$pretty"
-        return 0
+        return $?
     fi
 
     # Physical device: use xcrun devicectl device info apps if available.
     local raw
-    raw=$(hh_with_timeout 15 xcrun devicectl device info apps --device "$HARNESS_UDID" --json-output /dev/stdout 2>/dev/null || true)
+    raw=$(hh_with_timeout 15 xcrun devicectl device info apps --include-all-apps --device "$HARNESS_UDID" --quiet --json-output /dev/stdout 2>/dev/null) || hh_die app_list_failed "devicectl could not list apps"
     if [[ -n "$raw" ]]; then
         echo "$raw" | hh_python -c '
 import json,sys
@@ -80,7 +86,7 @@ out=[]
 for a in apps:
     bid=a.get("bundleIdentifier") or a.get("bundleID")
     if not bid: continue
-    typ="User" if a.get("appCategoryType","").lower()=="user" or a.get("installationType","")=="User" else "System"
+    typ="System" if a.get("isBuiltIn") is True or a.get("appCategoryType","").lower()=="system" or "/System/" in a.get("url", "") or a.get("url", "").startswith("file:///Applications/") else "User"
     name=a.get("name") or a.get("displayName") or bid
     if filt=="user" and typ!="User": continue
     if filt=="system" and typ!="System": continue
@@ -94,7 +100,7 @@ if truncated: res["truncated"]=True; res["total"]=total
 print(json.dumps(res, indent=2 if pretty else None,
                  separators=None if pretty else (",",":")))
 ' "$filter" "$limit" "$pretty"
-        return 0
+        return $?
     fi
     hh_die "app_list_failed" "Cannot enumerate apps on $HARNESS_UDID." \
            "Update Xcode (devicectl required for physical devices). On Xcode <15, app listing on real devices is not supported."
@@ -114,20 +120,7 @@ cmd_launch() {
     else
         # WDA activate (works for installed apps).
         local body; body=$(hh_python -c 'import json,sys;print(json.dumps({"bundleId":sys.argv[1]}))' "$bid")
-        local base
-        if ! base=$(hh_require_wda_base); then
-            printf '%s
-' "$base"
-            exit 1
-        fi
-        local sid_file; sid_file=$(hh_session_id_file)
-        if ! hh_python "$HARNESS_PY/wda_request.py" "$base" POST "/session/{session}/wda/apps/launch" \
-            --body-json "$body" --session-file "$sid_file" --ensure-session --timeout 30 >/dev/null 2>&1; then
-            # Fallback: activate
-            hh_python "$HARNESS_PY/wda_request.py" "$base" POST "/session/{session}/wda/apps/activate" \
-                --body-json "$body" --session-file "$sid_file" --ensure-session --timeout 30 >/dev/null \
-                || hh_die "app_not_installed" "Failed to launch $bid on device." "Run 'apps --user' to confirm bundleId."
-        fi
+        app_post "/session/{session}/wda/apps/activate" "$body" || return 1
     fi
     hh_python -c '
 import json,sys
@@ -143,18 +136,10 @@ cmd_terminate() {
     hh_ensure_target
 
     if [[ "$HARNESS_KIND" == "simulator" ]]; then
-        xcrun simctl terminate "$HARNESS_UDID" "$bid" >/dev/null 2>&1 || true
+        xcrun simctl terminate "$HARNESS_UDID" "$bid" >/dev/null 2>&1 || hh_die app_terminate_failed "simctl could not terminate $bid (not running, unavailable, or not installed)"
     else
         local body; body=$(hh_python -c 'import json,sys;print(json.dumps({"bundleId":sys.argv[1]}))' "$bid")
-        local base
-        if ! base=$(hh_require_wda_base); then
-            printf '%s
-' "$base"
-            exit 1
-        fi
-        local sid_file; sid_file=$(hh_session_id_file)
-        hh_python "$HARNESS_PY/wda_request.py" "$base" POST "/session/{session}/wda/apps/terminate" \
-            --body-json "$body" --session-file "$sid_file" --ensure-session --timeout 15 >/dev/null 2>&1 || true
+        app_post "/session/{session}/wda/apps/terminate" "$body" || return 1
     fi
     hh_python -c '
 import json,sys
@@ -171,11 +156,11 @@ cmd_install() {
     hh_ensure_target
 
     if [[ "$HARNESS_KIND" == "simulator" ]]; then
-        xcrun simctl install "$HARNESS_UDID" "$pkg" 2>&1 \
+        xcrun simctl install "$HARNESS_UDID" "$pkg" >&2 \
             || hh_die "install_failed" "simctl install failed." "Verify it's a .app bundle for the simulator's architecture."
     else
         if xcrun --find devicectl >/dev/null 2>&1; then
-            xcrun devicectl device install app --device "$HARNESS_UDID" "$pkg" 2>&1 \
+            xcrun devicectl device install app --device "$HARNESS_UDID" "$pkg" >&2 \
                 || hh_die "install_failed" "devicectl install failed." "Verify .ipa is signed for this device's team or you have a free provisioning profile."
         else
             hh_die "install_unsupported" "Cannot install on physical device without devicectl." "Update Xcode to 15+."
@@ -223,16 +208,7 @@ cmd_openurl() {
     else
         # WDA url endpoint.
         local body; body=$(hh_python -c 'import json,sys;print(json.dumps({"url":sys.argv[1]}))' "$url")
-        local base
-        if ! base=$(hh_require_wda_base); then
-            printf '%s
-' "$base"
-            exit 1
-        fi
-        local sid_file; sid_file=$(hh_session_id_file)
-        hh_python "$HARNESS_PY/wda_request.py" "$base" POST "/session/{session}/url" \
-            --body-json "$body" --session-file "$sid_file" --ensure-session --timeout 15 >/dev/null \
-            || hh_die "openurl_failed" "WDA POST /url failed." "Verify the scheme is registered on this iPhone."
+        app_post "/session/{session}/url" "$body" || return 1
     fi
     hh_python -c '
 import json,sys

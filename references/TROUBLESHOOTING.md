@@ -271,35 +271,19 @@ Run `sudo xcodebuild -license accept`.
 
 Install the full Xcode (App Store, ~10 GB). The Xcode Command-Line-Tools alone aren't enough for WDA — WDA is a full XCUITest target.
 
-## Codex sandbox blocks devicectl (empty `physical: []` even when plugged in)
+## Agent sandbox blocks device discovery
 
-**Symptom**: `bin/ios-harness devices` returns `{"physical": [], "simulators": []}` when invoked from Codex, but the same command works fine from a regular terminal or another agent.
+If discovery fails or returns no devices inside an agent, compare `xcrun devicectl list devices --quiet --json-output /dev/stdout` with a normal terminal. CoreDevice and Simulator need host service access. Request the specific command permission supported by the agent and retry; do not disable sandboxing globally as a default fix.
 
-**Root cause**: macOS Seatbelt sandbox. Codex spawns shell commands inside a sandbox profile (default `workspace-write`). That profile permits filesystem reads/writes inside the project but **denies arbitrary XPC connections**. `xcrun devicectl` reaches the iPhone by talking XPC to `com.apple.CoreDevice.CoreDeviceService`; under the sandbox that XPC handshake silently fails and devicectl returns an empty device list with exit code 0. No error is surfaced because devicectl itself thinks "no devices are visible" rather than "I was blocked".
+A USB-connected phone can also have a disconnected tunnel. The harness probes device details with a short deadline before deciding it is offline. Keep the phone unlocked and check pairing if the terminal cannot see it either.
 
-**Why the same command works in a normal terminal**: there's no Seatbelt profile around the Terminal/iTerm process. `xcrun simctl` / `xctrace` / `system_profiler` all behave the same way — they appear to "work" but return nothing.
+## Xcode account visible, but CLI says No Accounts
 
-**Fix (recommended)**: add a single line to the top of `~/.codex/config.toml`, before any `[projects.*]` block:
+Confirm the failing bundle ID in the build log. XCUITest app IDs end in `.xctrunner`. Opening the cached WDA project in Xcode and selecting the existing team can refresh provisioning; if manual setup is necessary, ensure the generated profile covers the exact runner ID. Preserve existing customized projects. A signed runner may still require the user to trust the developer certificate under Settings → General → VPN & Device Management.
 
-```toml
-sandbox_mode = "danger-full-access"
-```
+## Native recording unsupported
 
-Restart your Codex session and re-run `bin/ios-harness devices`. The iPhone should now appear with its UDID, USB connection state, Developer Mode flag, and CoreDevice tunnel IP.
-
-**Per-project alternative (more conservative)**: if you don't want to globally bypass the sandbox, you can set it only when working inside this skill folder:
-
-```toml
-[projects."/path/to/ios-vibe-harness"]
-trust_level = "trusted"
-sandbox_mode = "danger-full-access"
-```
-
-But note: when the skill is symlinked into `~/.codex/skills/`, Codex may identify the working project as wherever the *user's* current cwd is, not the skill folder. The global setting is the only reliable one.
-
-**Sanity test**: in a Codex session, run `xcrun devicectl list devices --json-output /dev/stdout 2>&1 | tail -20`. Compare with a regular terminal. If they differ, sandbox is the culprit.
-
-**Why the skill can't fix this internally**: the sandbox is enforced by macOS one level up from any process the skill spawns. We cannot escape it from inside a child shell. The only fix is the parent (Codex) lifting the restriction.
+Some Xcode versions expose `devicectl device capture screen-record` while the connected iPhone does not advertise that capability. `record_unsupported` means this combination cannot record through CoreDevice. Screenshots and Simulator recording remain available.
 
 ## Recovery cookbook
 

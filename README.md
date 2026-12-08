@@ -89,3 +89,10 @@ This skill uses WebDriverAgent (the core of `appium-xcuitest-driver`) under the 
 ## License
 
 MIT — same as the WebDriverAgent dependency. WebDriverAgent itself is © Facebook / Apple Inc. / the Appium project; we don't bundle it, we clone it on first use.
+## Reliable observations and smaller outputs
+
+WDA is pinned to `v16.15.3`; source/configuration changes invalidate the relevant build cache. `scan --query Email --query Password` checks both labels in one snapshot. `tap-on --identifier login --wait 5s` combines waiting and tapping; missing or ambiguous matches fail without tapping another control.
+
+Screenshots include a full PNG, a 1280 px JPEG preview and coordinate metadata, with `--from ... --crop ...` support. Open `preview_path` first. Session stop finishes recordings/log followers before verifying the archive. Physical recording depends on device capability; unsupported targets return an explicit error.
+
+Regressions: `python3 -m unittest discover -s tests -v` (local HTTP socket access required). See [validation notes](references/VALIDATION.md) for measured results and coverage.

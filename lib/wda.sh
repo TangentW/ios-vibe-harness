@@ -12,18 +12,17 @@ set -o pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 
 WDA_REPO="${IOS_HARNESS_WDA_REPO:-https://github.com/appium/WebDriverAgent.git}"
-WDA_REF="${IOS_HARNESS_WDA_REF:-master}"
+WDA_REF="${IOS_HARNESS_WDA_REF:-v16.15.3}"
 
 wda_ensure_source() {
-    local dest="$HARNESS_WDA_BUILD_DIR/WebDriverAgent"
-    if [[ -d "$dest/WebDriverAgent.xcodeproj" ]]; then
-        echo "$dest"
-        return 0
-    fi
-    hh_info "Cloning WebDriverAgent into $dest ..."
-    if ! git clone --depth 1 --branch "$WDA_REF" "$WDA_REPO" "$dest" >&2; then
-        hh_die "wda_clone_failed" "Failed to clone WebDriverAgent from $WDA_REPO" \
-               "Check your internet, or set IOS_HARNESS_WDA_REPO/IOS_HARNESS_WDA_REF to a mirror."
+    local key dest
+    key=$(hh_python -c 'import hashlib,sys;print(hashlib.sha256((sys.argv[1]+"\n"+sys.argv[2]).encode()).hexdigest()[:16])' "$WDA_REPO" "$WDA_REF")
+    dest="$HARNESS_WDA_BUILD_DIR/sources/$key"
+    if [[ ! -d "$dest/WebDriverAgent.xcodeproj" ]]; then
+        mkdir -p "$dest"
+        git -C "$dest" init -q >&2 &&
+        git -C "$dest" fetch --depth 1 "$WDA_REPO" "$WDA_REF" >&2 &&
+        git -C "$dest" checkout -q --detach FETCH_HEAD >&2 || return 1
     fi
     echo "$dest"
 }
@@ -72,49 +71,49 @@ wda_tunnel_ip() {
     # Echo the tunnel IP for a given UDID, or empty.
     local udid="$1"
     xcrun --find devicectl >/dev/null 2>&1 || return 1
-    hh_with_timeout 10 xcrun devicectl list devices --json-output /dev/stdout 2>/dev/null \
+    hh_with_timeout 10 xcrun devicectl device info details --device "$udid" --quiet --json-output /dev/stdout 2>/dev/null \
         | hh_python -c '
 import json,sys
 raw=sys.stdin.read()
-s=raw.find("{")
-if s<0: sys.exit(0)
-try: j=json.loads(raw[s:])
-except Exception: sys.exit(0)
-udid=sys.argv[1]
-for d in j.get("result",{}).get("devices",[]):
-    if d.get("hardwareProperties",{}).get("udid")==udid:
-        ip=d.get("connectionProperties",{}).get("tunnelIPAddress")
-        if ip: print(ip)
-        break
-' "$udid"
+try:
+    d=json.loads(raw[raw.index("{"):])["result"]
+    cp={**d.get("connectionProperties",{}), **d.get("properties",{}).get("connection",{})}
+    print(cp.get("tunnelIPAddress") or "")
+except (ValueError,KeyError):
+    sys.exit(1)
+'
+
 }
 
 wda_is_running() {
     # wda_is_running <base_url>
     local base="$1"
     local out
-    out=$(curl -sS --max-time 3 "${base}/status" 2>/dev/null || true)
+    out=$(curl --noproxy '*' -sS --max-time 3 "${base}/status" 2>/dev/null || true)
     [[ -z "$out" ]] && return 1
     echo "$out" | hh_python -c '
-import json,sys
+import json,re,sys
 try:
     d=json.load(sys.stdin)
-    sys.exit(0 if d.get("value",{}).get("ready") else 1)
+    value=d.get("value",{})
+    version=value.get("build",{}).get("version")
+    expected=sys.argv[1].removeprefix("v")
+    version_ok=not version or not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+].*)?", expected) or version==expected
+    sys.exit(0 if value.get("ready") and version_ok else 1)
 except Exception:
     sys.exit(1)
-'
+' "$WDA_REF"
 }
 
 wda_wait_until_ready() {
     # wda_wait_until_ready <base_url> <max_sec>
     local base="$1" maxs="${2:-60}"
-    local i=0
-    while [[ $i -lt $maxs ]]; do
+    local deadline=$((SECONDS + maxs))
+    while [[ $SECONDS -lt $deadline ]]; do
         if wda_is_running "$base"; then
             return 0
         fi
         sleep 1
-        i=$((i+1))
     done
     return 1
 }
@@ -142,7 +141,7 @@ hh_wda_probe_or_die() {
             hh_die "wda_unreachable" "Cannot determine WDA base URL." "Run 'ios-harness setup'."
         fi
     fi
-    if ! curl -sS --max-time 2 "${base}/status" 2>/dev/null \
+    if ! curl --noproxy '*' -sS --max-time 2 "${base}/status" 2>/dev/null \
             | hh_python -c 'import json,sys
 try:
     d=json.load(sys.stdin)
@@ -164,8 +163,10 @@ wda_launch_xcodebuild_test() {
     # destination examples: 'platform=iOS Simulator,id=<udid>'  OR  'id=<udid>'
     local udid="$1" destination="$2"
     local proj derived team_id
-    proj=$(wda_ensure_source)
-    derived="$HARNESS_WDA_BUILD_DIR"
+    proj=$(wda_ensure_source) || hh_die wda_clone_failed "Cannot fetch WDA $WDA_REF" "Check the repository/ref and network. As used by setup, source caches are separate from older checkouts."
+    local platform=iphoneos
+    [[ "$destination" == platform=iOS\ Simulator,* ]] && platform=iphonesimulator
+    derived="$HARNESS_WDA_BUILD_DIR/derived-$platform"
     team_id=$(wda_detect_team_id)
 
     local args=(
@@ -176,27 +177,12 @@ wda_launch_xcodebuild_test() {
         -derivedDataPath "$derived"
     )
 
-    # We need to (re)build if either:
-    #   1. No DerivedData has been produced yet (first run).
-    #   2. DerivedData exists, but for a different platform than our destination.
-    #      Xcode keeps separate Products/Debug-iphoneos/ and
-    #      Products/Debug-iphonesimulator/ subdirs. Switching between sim and
-    #      device WITHOUT rebuilding gets us "Cannot launch simulated executable:
-    #      no file found at .../WebDriverAgentRunner-Runner.app".
+    local wda_bundle_id="${IOS_HARNESS_WDA_BUNDLE_ID:-${IOS_HARNESS_WDA_BUNDLE_PREFIX:-com.iosharness}.${team_id:-local}.WebDriverAgentRunner}"
+    local fingerprint stamp="$derived/harness-build.json"
+    fingerprint=$(hh_python -c 'import json,sys;print(json.dumps(sys.argv[1:]))' "$(git -C "$proj" rev-parse HEAD)" "$(xcodebuild -version)" "$team_id" "$wda_bundle_id" "$platform")
     local need_build=0
-    if [[ ! -d "$derived/Build" ]]; then
+    if [[ "${HH_FORCE_BUILD:-0}" -eq 1 ]] || [[ ! -d "$derived/Build/Products/Debug-$platform/WebDriverAgentRunner-Runner.app" ]] || [[ ! -f "$stamp" ]] || [[ "$(cat "$stamp" 2>/dev/null)" != "$fingerprint" ]]; then
         need_build=1
-    else
-        local expected_app
-        if [[ "$destination" == platform=iOS\ Simulator,* ]]; then
-            expected_app="$derived/Build/Products/Debug-iphonesimulator/WebDriverAgentRunner-Runner.app"
-        else
-            expected_app="$derived/Build/Products/Debug-iphoneos/WebDriverAgentRunner-Runner.app"
-        fi
-        if [[ ! -d "$expected_app" ]]; then
-            hh_info "Existing WDA build is for a different platform; rebuilding for $destination."
-            need_build=1
-        fi
     fi
 
     if [[ "$need_build" -eq 1 ]]; then
@@ -207,29 +193,6 @@ wda_launch_xcodebuild_test() {
         fi
         wda_pre_trigger_codesign_dialog "$team_id"
 
-        # The vendored WebDriverAgent.xcodeproj uses 'com.facebook.WebDriverAgentRunner'
-        # by default. That bundle-id namespace is owned by Facebook, so any other
-        # team — including a personal/free Apple ID — cannot register or sign it,
-        # and -allowProvisioningUpdates will fail with "No profiles for ... were found".
-        # We override the bundle id at build time to a namespace under the user's team
-        # so Xcode can auto-provision it.
-        #
-        # Override priority:
-        #   1. $IOS_HARNESS_WDA_BUNDLE_ID — full bundle id, exact use
-        #   2. $IOS_HARNESS_WDA_BUNDLE_PREFIX (default "com.iosharness") +
-        #      ".<team_id>.WebDriverAgentRunner"
-        # The XCUITest runner-app suffix `.xctrunner` is appended automatically by Xcode.
-        local wda_bundle_id="${IOS_HARNESS_WDA_BUNDLE_ID:-}"
-        if [[ -z "$wda_bundle_id" ]]; then
-            local wda_bundle_prefix="${IOS_HARNESS_WDA_BUNDLE_PREFIX:-com.iosharness}"
-            if [[ -n "$team_id" ]]; then
-                wda_bundle_id="${wda_bundle_prefix}.${team_id}.WebDriverAgentRunner"
-            else
-                # Simulator path with no team: use a stable local-only id; signing
-                # is permissive on the simulator anyway.
-                wda_bundle_id="${wda_bundle_prefix}.local.WebDriverAgentRunner"
-            fi
-        fi
         hh_info "WDA bundle id: $wda_bundle_id (override with IOS_HARNESS_WDA_BUNDLE_ID)"
 
         local build_args=(
@@ -239,6 +202,7 @@ wda_launch_xcodebuild_test() {
             -destination "$destination"
             -derivedDataPath "$derived"
             -allowProvisioningUpdates
+            -allowProvisioningDeviceRegistration
             "PRODUCT_BUNDLE_IDENTIFIER=$wda_bundle_id"
             "CODE_SIGN_STYLE=Automatic"
         )
@@ -246,8 +210,9 @@ wda_launch_xcodebuild_test() {
             build_args+=("DEVELOPMENT_TEAM=$team_id")
         fi
         local build_log="$HARNESS_LOG_DIR/wda-build-${udid}.log"
-        if ! xcodebuild "${build_args[@]}" >"$build_log" 2>&1; then
-            local code=$?
+        local code=0
+        xcodebuild "${build_args[@]}" >"$build_log" 2>&1 || code=$?
+        if [[ "$code" -ne 0 ]]; then
             if grep -q "Developer Mode" "$build_log"; then
                 hh_die "developer_mode_off" "Developer Mode is not enabled on the iPhone." \
                        "On the iPhone: Settings → Privacy & Security → Developer Mode → On → restart phone."
@@ -271,6 +236,7 @@ wda_launch_xcodebuild_test() {
             hh_die "wda_build_failed" "xcodebuild build-for-testing failed (exit $code)." \
                    "Inspect the build log: $build_log"
         fi
+        printf '%s\n' "$fingerprint" > "$stamp"
         hh_info "WDA build succeeded (bundle: $wda_bundle_id)."
     fi
 
@@ -278,41 +244,14 @@ wda_launch_xcodebuild_test() {
     logf=$(wda_log_path "$udid")
     pidf=$(wda_pid_file "$udid")
 
-    # If a PID is alive and WDA is reachable, no-op.
+    # A live xcodebuild process alone does not imply a usable WDA server.
     if [[ -f "$pidf" ]]; then
-        local pid; pid=$(cat "$pidf" 2>/dev/null || true)
-        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-            hh_info "WDA process already running for $udid (pid $pid)"
-            return 0
-        fi
+        hh_python "$HARNESS_PY/background.py" stop "$pidf" TERM || hh_die wda_stop_failed "Previous runner did not stop"
         rm -f "$pidf"
     fi
-
-    hh_info "Launching WDA xcodebuild test (output → $logf)"
     : > "$logf"
-    # Double-fork via /bin/sh + setsid-equivalent, so the child detaches from
-    # the calling shell's process group. AI agents (Codex, Cursor, Claude
-    # Code) often clean up background processes when a tool call ends — a
-    # plain `nohup ... &` shares the pgid and gets SIGTERMed with us. By
-    # spawning into a fresh session and disowning, the WDA process survives
-    # across tool calls and only dies when the user reboots, runs `end`, or
-    # kills it manually.
-    (
-        # Become session leader (no controlling tty), redirect i/o, exec.
-        # `setsid` is non-standard on macOS; we mimic it via subshell + nohup.
-        cd /
-        exec </dev/null >>"$logf" 2>>"$logf"
-        nohup xcodebuild "${args[@]}" >>"$logf" 2>&1 &
-        echo $! > "$pidf"
-        disown 2>/dev/null || true
-    ) &
-    # Wait briefly for the inner subshell to write the pid file.
-    local outer_pid=$!
-    disown "$outer_pid" 2>/dev/null || true
-    local i=0
-    while [[ $i -lt 20 ]] && [[ ! -s "$pidf" ]]; do
-        sleep 0.1; i=$((i+1))
-    done
+    hh_info "Launching WDA (output → $logf)"
+    hh_python "$HARNESS_PY/background.py" start "$pidf" "$logf" env "TEST_RUNNER_USE_PORT=$HARNESS_WDA_PORT" xcodebuild "${args[@]}" || hh_die wda_launch_failed "Cannot start WDA runner"
     local pid; pid=$(cat "$pidf" 2>/dev/null)
     hh_info "WDA xcodebuild pid=${pid:-<not yet recorded>}"
 
@@ -324,20 +263,7 @@ wda_launch_xcodebuild_test() {
             return 0
         fi
         if ! kill -0 "$pid" 2>/dev/null; then
-            # Process died — figure out why. Map known failure modes to specific codes.
-            # The most common DTX-refused case on a fresh iPhone is *not* an untrusted
-            # cert (Developer Mode auto-trusts dev certs); it's the "Enable UI Automation"
-            # toggle being off in Settings -> Developer. iOS lets WDA install and even
-            # launch, but the XCUITest framework inside it is blocked by a separate
-            # security policy when it tries to take over the UI -> runner crashes ->
-            # DTX channel never opens. We surface that fix first since it's by far
-            # the most frequent culprit.
-            if grep -q "DTXConnection.*refused channel\|test runner exited with code 74\|Early unexpected exit" "$logf" 2>/dev/null; then
-                hh_die "wda_ui_automation_disabled" \
-                       "WDA launched on the iPhone but iOS blocked it from taking UI control (DTX channel refused, exit 74). The most common cause is the 'Enable UI Automation' toggle being off." \
-                       "On the iPhone: Settings → Developer (this menu only appears after Developer Mode is on) → toggle 'Enable UI Automation' ON. If that's already on, the secondary cause is launch-services not having registered the new app yet — tap the WebDriverAgentRunner icon on the Home Screen once (it will flash and quit, that's expected) and then re-run 'ios-harness setup'. If still failing, see references/TROUBLESHOOTING.md → wda_ui_automation_disabled for further diagnoses (CoreDevice tunnel, Developer Mode toggle, untrusted cert on paid teams)."
-            fi
-            if grep -q "Could not launch.*because the .* could not be verified\|application could not be verified\|Untrusted Developer" "$logf" 2>/dev/null; then
+            if grep -q "Could not launch.*because the .* could not be verified\|application could not be verified\|Untrusted Developer\|Developer App Certificate is not trusted\|profile has not been explicitly trusted" "$logf" 2>/dev/null; then
                 hh_die "wda_runner_untrusted" \
                        "iPhone refused the WDA app: 'Untrusted Developer'." \
                        "Settings → General → VPN & Device Management → trust your developer profile, then re-run 'ios-harness setup'."
@@ -345,6 +271,9 @@ wda_launch_xcodebuild_test() {
             if grep -q "device is locked\|Phone is passcode protected" "$logf" 2>/dev/null; then
                 hh_die "device_locked" "iPhone was locked during WDA launch." \
                        "Unlock the iPhone (keep it unlocked the whole time), then re-run 'ios-harness setup'."
+            fi
+            if grep -q "DTXConnection.*refused channel\|test runner exited with code 74\|Early unexpected exit" "$logf"; then
+                hh_die wda_test_runner_failed "XCTest runner exited before WDA became ready. See $logf" "Check device trust, Developer Mode and Enable UI Automation; inspect the log for the actual launch error."
             fi
             hh_die "wda_process_died" "WDA xcodebuild exited unexpectedly. See $logf" \
                    "Inspect the log; common causes: device locked, unplugged, sleep, or untrusted developer profile."
@@ -358,7 +287,8 @@ wda_launch_xcodebuild_test() {
 }
 
 cmd_setup() {
-    local force=0
+    local force=0 started=$SECONDS reason=unreachable
+    export HH_FORCE_BUILD=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --force) force=1; shift ;;
@@ -368,30 +298,32 @@ cmd_setup() {
 
     hh_pop_udid "$@"
     hh_ensure_target
+    export HH_FORCE_BUILD="$force"
+    if [[ "$HARNESS_KIND" == physical ]]; then
+        local tunnel
+        tunnel=$(wda_tunnel_ip "$HARNESS_UDID")
+        [[ -n "$tunnel" ]] || hh_die wda_unreachable "No CoreDevice tunnel for $HARNESS_UDID" "Connect and unlock the iPhone."
+        hh_state_set "tunnel_${HARNESS_UDID}" "$tunnel"
+    fi
+    [[ "$force" -eq 1 ]] && reason=forced
 
     if [[ "$force" -eq 1 ]]; then
-        # Drop caches that depend on the running WDA, plus the cached
-        # DerivedData so a fresh build re-applies things like a changed team_id
-        # or PRODUCT_BUNDLE_IDENTIFIER override.
+        # Rebuild with the current signing/source configuration.
         hh_state_unset "screen_${HARNESS_UDID}"
         rm -f "$(hh_session_id_file "$HARNESS_UDID")" 2>/dev/null || true
-        if [[ -d "$HARNESS_WDA_BUILD_DIR/Build" ]]; then
-            hh_info "setup --force: wiping cached WDA Build/ (will rebuild)"
-            rm -rf "$HARNESS_WDA_BUILD_DIR/Build" 2>/dev/null || true
-        fi
-        # Kill any stale WDA process we might have spawned previously.
         local pidf; pidf=$(wda_pid_file "$HARNESS_UDID")
         if [[ -f "$pidf" ]]; then
-            local pid; pid=$(cat "$pidf" 2>/dev/null || true)
-            if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-                kill "$pid" 2>/dev/null || true
-                sleep 1
-                kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
-            fi
+            hh_python "$HARNESS_PY/background.py" stop "$pidf" TERM || hh_die wda_stop_failed "Previous runner did not stop"
             rm -f "$pidf"
         fi
     fi
 
+    local config previous_config
+    config=$(hh_python -c 'import json,sys;print(json.dumps(sys.argv[1:]))' "$WDA_REPO" "$WDA_REF" "$(xcodebuild -version)" "$(wda_detect_team_id)" "${IOS_HARNESS_WDA_BUNDLE_ID:-}" "${IOS_HARNESS_WDA_BUNDLE_PREFIX:-com.iosharness}" "$HARNESS_WDA_PORT")
+    previous_config=$(hh_state_get "wda_config_${HARNESS_UDID}")
+    if [[ -n "$previous_config" && "$previous_config" != "$config" ]]; then
+        force=1; reason=config_changed
+    fi
     local base
     # Skip the probe baked into hh_require_wda_base — we are *the* thing that
     # makes WDA reachable; calling it pre-launch would always trip the
@@ -402,16 +334,16 @@ cmd_setup() {
         # Already up — fast path.
         local sid_file
         sid_file=$(hh_session_id_file)
-        # Force a fresh session.
-        rm -f "$sid_file"
-        hh_python "$HARNESS_PY/wda_request.py" "$base" GET "/session/{session}/window/size" \
-            --session-file "$sid_file" --ensure-session --timeout 10 >/dev/null 2>&1 || true
+        local response
+        response=$(hh_python "$HARNESS_PY/wda_request.py" "$base" GET "/session/{session}/window/size" \
+            --session-file "$sid_file" --ensure-session --timeout 10) || { printf '%s\n' "$response"; return 1; }
         hh_state_set "wda_ready_${HARNESS_UDID}" "1"
+        hh_state_set "wda_config_${HARNESS_UDID}" "$config"
         hh_python -c '
 import json,sys
 print(json.dumps({"ok":True,"status":"already_running","udid":sys.argv[1],"kind":sys.argv[2],"base_url":sys.argv[3]},indent=2))
 ' "$HARNESS_UDID" "$HARNESS_KIND" "$base"
-        hh_session_record "wda.setup" "{\"udid\":\"$HARNESS_UDID\",\"status\":\"already_running\"}"
+        hh_session_record "wda.setup" "{\"udid\":\"$HARNESS_UDID\",\"status\":\"already_running\",\"elapsed_s\":$((SECONDS-started)),\"reason\":\"reuse\"}"
         return 0
     fi
 
@@ -421,7 +353,7 @@ print(json.dumps({"ok":True,"status":"already_running","udid":sys.argv[1],"kind"
     else
         # Need tunnel IP for physical device.
         local tip
-        tip=$(wda_tunnel_ip "$HARNESS_UDID")
+        tip=$(hh_state_get "tunnel_${HARNESS_UDID}")
         if [[ -z "$tip" ]]; then
             hh_die "wda_unreachable" "No CoreDevice tunnel IP for $HARNESS_UDID." \
                    "Connect the iPhone via USB, unlock it, tap Trust, then re-run. Update Xcode if devicectl is missing."
@@ -453,15 +385,16 @@ print(json.dumps({"ok":True,"status":"already_running","udid":sys.argv[1],"kind"
     sid_file=$(hh_session_id_file)
     rm -f "$sid_file"
     hh_python "$HARNESS_PY/wda_request.py" "$base" GET "/session/{session}/window/size" \
-        --session-file "$sid_file" --ensure-session --timeout 15 >/dev/null 2>&1 || true
+        --session-file "$sid_file" --ensure-session --timeout 15 >/dev/null || hh_die wda_session_create_failed "WDA is up but session creation failed"
 
     hh_state_set "wda_ready_${HARNESS_UDID}" "1"
+    hh_state_set "wda_config_${HARNESS_UDID}" "$config"
 
     hh_python -c '
 import json,sys
 print(json.dumps({"ok":True,"status":"ready","udid":sys.argv[1],"kind":sys.argv[2],"base_url":sys.argv[3],"log":sys.argv[4]},indent=2))
 ' "$HARNESS_UDID" "$HARNESS_KIND" "$base" "$(wda_log_path "$HARNESS_UDID")"
-    hh_session_record "wda.setup" "{\"udid\":\"$HARNESS_UDID\",\"status\":\"ready\"}"
+    hh_session_record "wda.setup" "{\"udid\":\"$HARNESS_UDID\",\"status\":\"ready\",\"elapsed_s\":$((SECONDS-started)),\"reason\":\"$reason\"}"
 }
 
 cmd_end() {
@@ -472,15 +405,12 @@ cmd_end() {
     fi
     [[ -n "$udid" ]] || hh_die "no_target" "No target to end." "Run 'use <udid>' first or pass --udid."
 
+    if [[ -f "$HARNESS_RUNTIME_DIR/record-$udid.pid" ]]; then
+        "$HARNESS_LIB/screen.sh" record stop --udid "$udid" >/dev/null || hh_die record_stop_failed "Recording did not finish; inspect the recording log before retrying end"
+    fi
     local pidf; pidf=$(wda_pid_file "$udid")
     if [[ -f "$pidf" ]]; then
-        local pid; pid=$(cat "$pidf" 2>/dev/null || true)
-        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-            kill "$pid" 2>/dev/null || true
-            sleep 1
-            kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
-            hh_info "Killed WDA pid $pid"
-        fi
+        hh_python "$HARNESS_PY/background.py" stop "$pidf" TERM || hh_die wda_stop_failed "Runner did not stop"
         rm -f "$pidf"
     fi
     rm -f "$(hh_session_id_file "$udid")" 2>/dev/null || true
@@ -491,9 +421,8 @@ cmd_end() {
     local log_pid_glob="$HARNESS_RUNTIME_DIR/log-*-${udid}.pid"
     for f in $log_pid_glob; do
         [[ -e "$f" ]] || continue
-        local p; p=$(cat "$f" 2>/dev/null || true)
-        [[ -n "$p" ]] && kill "$p" 2>/dev/null || true
-        rm -f "$f"
+        hh_python "$HARNESS_PY/background.py" stop "$f" TERM || hh_die log_stop_failed "Log follower did not stop"
+        rm -f "$f" "${f%.pid}.path"
     done
 
     hh_python -c '

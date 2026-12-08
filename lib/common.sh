@@ -97,9 +97,9 @@ hh_with_timeout() {
     # Pure-bash fallback: spawn the command, kill it after $secs.
     "$@" &
     local pid=$!
-    local elapsed=0
+    local deadline=$((SECONDS + secs))
     while kill -0 "$pid" 2>/dev/null; do
-        if [[ $elapsed -ge $secs ]]; then
+        if [[ $SECONDS -ge $deadline ]]; then
             kill -TERM "$pid" 2>/dev/null
             sleep 0.5
             kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
@@ -107,7 +107,6 @@ hh_with_timeout() {
             return 124
         fi
         sleep 0.5
-        elapsed=$((elapsed + 1))
     done
     wait "$pid"
 }
@@ -208,12 +207,12 @@ hh_is_physical_udid() {
 #   set -- ${REPLY_ARGS[@]+"${REPLY_ARGS[@]}"}
 hh_pop_udid() {
     REPLY_ARGS=()
-    REPLY_UDID=""
+    REPLY_UDID="${IOS_HARNESS_UDID:-}"
     REPLY_TEXT=0
     REPLY_NO_POPUP=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --udid)         REPLY_UDID="$2"; shift 2 ;;
+            --udid)         [[ $# -ge 2 && -n "$2" ]] || hh_die usage "--udid needs a device identifier"; REPLY_UDID="$2"; shift 2 ;;
             --udid=*)       REPLY_UDID="${1#--udid=}"; shift ;;
             --text)         REPLY_TEXT=1; shift ;;
             --no-popup-check) REPLY_NO_POPUP=1; shift ;;
@@ -232,6 +231,7 @@ hh_ensure_target() {
         hh_die "no_target" "No device selected. Run: ios-harness devices, then: ios-harness use <udid>." \
                "Run 'ios-harness devices' to discover, then 'ios-harness use <udid|auto>'."
     fi
+    export IOS_HARNESS_UDID="$HARNESS_UDID"
     if hh_is_physical_udid "$HARNESS_UDID"; then
         HARNESS_KIND="physical"
     else
@@ -251,7 +251,7 @@ hh_session_record() {
     [[ -n "$sp" ]] || return 0
     [[ -d "$sp" ]] || return 0
     local kind="$1" payload="$2"
-    hh_python - "$sp/transcript.jsonl" "$kind" "$payload" <<'PY'
+    hh_python - "$sp/transcript.jsonl" "$kind" "$payload" <<'PY' || hh_warn "Could not append the session transcript; the command result above still applies."
 import json, sys, time
 path, kind, payload = sys.argv[1], sys.argv[2], sys.argv[3]
 try:
@@ -309,7 +309,7 @@ hh_require_wda_base() {
     fi
     # Skip probe in setup itself (it is the thing that brings WDA up).
     if [[ "${HH_SKIP_WDA_PROBE:-0}" != "1" ]]; then
-        if ! curl -sS --max-time 2 "${base}/status" 2>/dev/null \
+        if ! curl --noproxy '*' -sS --max-time 2 "${base}/status" 2>/dev/null \
                 | hh_python -c 'import json,sys
 try:
     d=json.load(sys.stdin)
@@ -336,40 +336,10 @@ hh_session_id_file() {
     echo "$HARNESS_RUNTIME_DIR/wda-session-${udid}.id"
 }
 
-# Cached screen size. Echoes "<w> <h>"; falls back to 393x852 on total failure.
-# Used by action validators and parser callers; see ui.sh cmd_screen_size for
-# the user-facing verb. Caches via state.json so taps in a long test session
-# don't pay /window/size repeatedly.
+# Resolve current logical geometry, including orientation changes.
 hh_get_screen_size() {
-    local cached
-    cached=$(hh_state_get "screen_${HARNESS_UDID}")
-    if [[ -n "$cached" ]] && [[ "$cached" =~ ^[0-9]+\ [0-9]+$ ]]; then
-        echo "$cached"
-        return 0
-    fi
-    local base
-    if ! base=$(hh_wda_base_url); then echo "393 852"; return 0; fi
-    local sid_file; sid_file=$(hh_session_id_file)
-    local out
-    out=$(hh_python "$HARNESS_PY/wda_request.py" "$base" GET "/session/{session}/window/size" \
-        --session-file "$sid_file" --ensure-session --timeout 10 2>/dev/null || echo '')
-    local sz=""
-    if [[ -n "$out" ]]; then
-        sz=$(echo "$out" | hh_python -c '
-import json,sys
-try:
-    d=json.load(sys.stdin)
-    v=d.get("value",{})
-    print(int(v["width"]), int(v["height"]))
-except Exception:
-    sys.exit(1)
-' 2>/dev/null || true)
-    fi
-    if [[ -z "$sz" ]] || [[ ! "$sz" =~ ^[0-9]+\ [0-9]+$ ]]; then
-        echo "393 852"
-        return 0
-    fi
-    hh_state_set "screen_${HARNESS_UDID}" "$sz"
-    echo "$sz"
+    local base result
+    base=$(hh_wda_base_url) || { hh_emit_err wda_unreachable "Cannot resolve the device tunnel"; return 1; }
+    result=$(hh_python "$HARNESS_PY/ui.py" "$base" "$(hh_session_id_file)" screen-size) || { printf '%s\n' "$result"; return 1; }
+    printf '%s' "$result" | hh_python -c 'import json,sys;d=json.load(sys.stdin);print(d["width"],d["height"])'
 }
-

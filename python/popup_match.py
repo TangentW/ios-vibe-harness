@@ -40,30 +40,13 @@ def matches_any(haystack: str, patterns: list[str]) -> bool:
 
 
 def find_button(elements: list[dict], names: list[str]) -> dict | None:
-    # Case-insensitive exact label match preferred; substring fallback.
-    lowered = [n.lower() for n in names]
-    candidates: list[dict] = []
-    for e in elements:
-        for field in ("label", "name", "value"):
-            v = (e.get(field) or "").strip().lower()
-            if not v:
-                continue
-            if v in lowered:
-                # Prefer interactive types.
-                if e.get("type") in {"Button", "Cell", "Link", "Key", "MenuItem"}:
-                    return e
-                candidates.append(e)
-                break
-    for e in elements:
-        for field in ("label", "name", "value"):
-            v = (e.get(field) or "").strip().lower()
-            if not v:
-                continue
-            for n in lowered:
-                if n and n in v and len(n) >= 3:
-                    candidates.append(e)
-                    break
-    return candidates[0] if candidates else None
+    labels = {name.casefold() for name in names}
+    for element in elements:
+        if element.get("enabled") is False or element.get("type") not in {"Button", "Cell", "Link", "Key", "MenuItem"}:
+            continue
+        if any((element.get(field) or "").strip().casefold() in labels for field in ("label", "name", "value")):
+            return element
+    return None
 
 
 def main() -> int:
@@ -99,12 +82,12 @@ def main() -> int:
             continue
         # Pick which button to tap based on policy.
         if args.policy == "allow":
-            order = ["allow", "default", "deny"]
+            order = ["allow"]
         elif args.policy == "deny":
-            order = ["deny", "default", "allow"]
+            order = ["deny"]
         else:  # auto
             preferred = rule.get("auto", "default")
-            order = [preferred] + [k for k in ("allow", "default", "deny") if k != preferred]
+            order = [preferred]
 
         chosen = None
         decision = None

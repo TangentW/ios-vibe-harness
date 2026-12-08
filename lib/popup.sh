@@ -26,7 +26,7 @@ cmd_dismiss() {
 
     # Snapshot the current screen.
     local raw
-    raw=$("$HARNESS_LIB/ui.sh" describe --nested --udid "$HARNESS_UDID" 2>/dev/null || true)
+    raw=$("$HARNESS_LIB/ui.sh" describe --nested --alerts-only --limit 0 --udid "$HARNESS_UDID") || { printf '%s\n' "$raw"; return 1; }
     [[ -n "$raw" ]] || { hh_python -c 'print("{\"ok\":true,\"found\":false}")'; return 0; }
 
     # Convert into the elements list shape that popup_match.py expects.
@@ -39,7 +39,7 @@ print(json.dumps({"elements": d.get("elements",[])}))
 
     local match
     match=$(echo "$elements_json" | hh_python "$HARNESS_PY/popup_match.py" \
-        --rules "$HARNESS_DATA/popup_rules.json" --policy "$policy")
+        --rules "$HARNESS_DATA/popup_rules.json" --policy "$policy") || { printf '%s\n' "$match"; return 1; }
     local found
     found=$(echo "$match" | hh_python -c 'import json,sys;print(json.load(sys.stdin).get("found",False))' 2>/dev/null || echo "False")
 
@@ -58,7 +58,8 @@ print(json.dumps({"ok":True,"found":False,"policy":sys.argv[1]}))
     cat=$(echo "$match" | hh_python -c 'import json,sys;print(json.load(sys.stdin)["category"])')
     decision=$(echo "$match" | hh_python -c 'import json,sys;print(json.load(sys.stdin)["decision"])')
 
-    "$HARNESS_LIB/action.sh" tap "$x" "$y" --udid "$HARNESS_UDID" --no-popup-check >/dev/null 2>&1 || true
+    local tapped
+    tapped=$("$HARNESS_LIB/action.sh" tap "$x" "$y" --udid "$HARNESS_UDID" --no-popup-check) || { printf '%s\n' "$tapped"; return 1; }
 
     hh_python -c '
 import json,sys

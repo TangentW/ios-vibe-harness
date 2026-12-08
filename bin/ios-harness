@@ -23,18 +23,18 @@ Discovery & lifecycle
   end                       Release WDA + cleanup background processes
 
 Observation
-  screenshot [--name X] [--inline] [--no-resize]
-  scan [--region full|top-half|...] [--query "..."]
+  screenshot [--from PATH --crop X,Y,W,H] [--name X] [--inline] [--no-resize]
+  scan [--region full|top-half|...] [--query "..." ...] [--exact] [--identifier ID]
   describe [--at X,Y] [--nested]
   screen-size
 
 Interaction
   tap <x> <y> [--duration s] [--auto-popup]
-  tap-on "<query>" [--region full] [--auto-popup]
+  tap-on "<query>" [--exact] [--identifier ID] [--wait 5s] [--region full] [--auto-popup]
   swipe <x1> <y1> <x2> <y2> [--duration s]   |   swipe up|down|left|right
   type "<text>"
   clear-text
-  button HOME|LOCK|SIDE_BUTTON|VOLUME_UP|VOLUME_DOWN|SIRI|APPLE_PAY
+  button HOME|LOCK|SIDE_BUTTON|VOLUME_UP|VOLUME_DOWN
   wait-for "<query>" [--timeout 10s] [--region full]
   wait-for-stable [--timeout 5s]
   dismiss-popup [--auto|--allow|--deny]
@@ -58,6 +58,7 @@ Diagnostics & artifacts
   session info [--field path]
 
 Global
+  --udid ID                Override the saved target
   -h, --help, help          Show this message
 
 For full docs see SKILL.md and references/ in the skill folder.
@@ -67,6 +68,12 @@ USAGE
 cmd="${1:-}"
 [[ -z "$cmd" ]] && { usage; exit 0; }
 shift || true
+
+case "$cmd" in -h|--help|help) usage; exit 0 ;; esac
+source "$HARNESS_LIB/common.sh"
+hh_pop_udid "$@"
+export IOS_HARNESS_UDID="$REPLY_UDID"
+set -- ${REPLY_ARGS[@]+"${REPLY_ARGS[@]}"}
 
 case "$cmd" in
     -h|--help|help)
@@ -116,6 +123,6 @@ case "$cmd" in
     *)
         echo "Unknown verb: $cmd" >&2
         echo "Run 'ios-harness --help' for usage." >&2
-        echo "{\"ok\":false,\"error_code\":\"unknown_verb\",\"message\":\"Unknown verb: $cmd\"}"
+        hh_emit_err unknown_verb "Unknown verb: $cmd"
         exit 2 ;;
 esac

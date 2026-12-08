@@ -85,3 +85,10 @@ ios-vibe-harness/
 ## 许可
 
 MIT，与 WebDriverAgent 一致。WebDriverAgent 本体的版权归 Facebook / Apple Inc. / Appium 项目所有；我们不打包它，而是首次使用时通过 git clone 拉取。
+## 验证流程更新
+
+默认 WDA 固定为 `v16.15.3`，按源码、Xcode、平台和签名配置复用构建缓存。`scan --query Email --query Password` 从同一份快照检查多个标签；`tap-on --identifier login --wait 5s` 合并等待与点击，未命中或存在歧义时明确失败。
+
+截图同时生成完整 PNG、长边 1280 px 的 JPEG 预览及坐标信息；支持 `--from ... --crop ...` 复用原图。优先查看 `preview_path`。会话归档前会停止所属录屏与日志采集，并验证 ZIP。真机原生录屏取决于设备能力，不支持时返回明确错误。
+
+回归测试：`python3 -m unittest discover -s tests -v`，需要本机 HTTP 端口权限。实测数据见 [验证记录](references/VALIDATION.md)。
